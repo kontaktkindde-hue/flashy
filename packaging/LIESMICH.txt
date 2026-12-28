@@ -1,0 +1,33 @@
+Flashy @V@
+Bootfähige USB-Sticks für Windows und Linux
+Entwickler: Rayan K., KindDE.de
+
+Installieren (Ubuntu, Debian, Linux Mint, Pop!_OS)
+  Doppelklick auf flashy_@V@_all.deb und "Installieren" wählen,
+  oder im Terminal in diesem Ordner:
+    sudo apt install ./flashy_@V@_all.deb
+
+Entfernen
+    sudo apt remove flashy
+
+Achtung: Beim Schreiben wird der ausgewählte Stick komplett gelöscht.
+
+Lizenz: Flashy-Lizenz, kostenlos nutzbar, nicht verkaufen (siehe LICENSE)
+
+----------------------------------------------------------------
+
+Flashy @V@
+Bootable USB drives for Windows and Linux
+Developer: Rayan K., KindDE.de
+
+Install (Ubuntu, Debian, Linux Mint, Pop!_OS)
+  Double-click flashy_@V@_all.deb and choose "Install",
+  or in a terminal in this folder:
+    sudo apt install ./flashy_@V@_all.deb
+
+Remove
+    sudo apt remove flashy
+
+Warning: writing erases the selected drive completely.
+
+License: Flashy License, free to use, not for sale (see LICENSE)

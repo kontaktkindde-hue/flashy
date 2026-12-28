@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>KindDE.de</vendor>
+  <vendor_url>https://kindde.de</vendor_url>
+  <icon_name>flashy</icon_name>
+  <action id="de.kindde.flashy.write">
+    <description>Write a USB drive with Flashy</description>
+    <description xml:lang="de">USB-Stick mit Flashy beschreiben</description>
+    <message>Flashy needs your password to write the selected USB drive. All data on it will be erased.</message>
+    <message xml:lang="de">Flashy braucht dein Passwort, um den gewählten USB-Stick zu beschreiben. Alle Daten darauf werden gelöscht.</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/flashy/flashy-worker</annotate>
+  </action>
+</policyconfig>

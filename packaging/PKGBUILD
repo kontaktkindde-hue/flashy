@@ -1,0 +1,17 @@
+pkgname=flashy
+pkgver=2.4.0
+pkgrel=1
+pkgdesc="Create bootable USB drives from Windows and Linux images"
+arch=(any)
+url="https://kindde.de"
+license=('custom')
+depends=(python python-gobject python-bottle gtk3 webkit2gtk-4.1 polkit util-linux dosfstools exfatprogs e2fsprogs)
+optdepends=('ntfs-3g: NTFS' 'wimlib: Windows-ISOs mit Dateien über 4 GB' 'zstd: .zst-Abbilder' 'grub: BIOS-Start im ISO-Modus')
+source=("flashy-$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+package() {
+  cd "flashy-$pkgver"
+  DESTDIR="$pkgdir" PREFIX=/usr ./install.sh --no-deps
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/flashy/LICENSE"
+}

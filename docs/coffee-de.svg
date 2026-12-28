@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="250" height="56" viewBox="0 0 250 56" role="img" aria-label="Kaffee spendieren">
+  <rect width="250" height="56" rx="10" fill="#ffd60a"/>
+  <g transform="translate(24 16)" fill="none" stroke="#17191b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9h13v6.5a4.5 4.5 0 0 1-4.500 4.500h-4A4.500 4.500 0 0 1 4 15.500zM17 10.500h1.500a2.700 2.700 0 0 1 0 5.500H17M8 3v2.500M12.500 3v2.500"/></g>
+  <text x="60" y="35" font-family="Segoe UI, Ubuntu, Helvetica, Arial, sans-serif" font-size="19" font-weight="700" fill="#17191b">Kaffee spendieren</text>
+</svg>

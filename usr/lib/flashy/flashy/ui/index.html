@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flashy</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="win" id="app">
+
+  <section class="hero" id="hero">
+    <div class="stick" id="stick">
+      <div class="body">
+        <div class="cap">
+          <b id="devName"></b><svg id="devArrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6.5 8 10.5 12 6.5"/></svg>
+          <output id="devSize"></output>
+          <select id="device" data-tt="device" aria-label="Gerät"></select>
+        </div>
+        <canvas id="cells"></canvas>
+        <div class="legend">
+          <span class="seg" id="mapSel"><button type="button" data-v="now" data-t="map_now">jetzt</button><button type="button" data-v="then" data-t="map_then">danach</button></span>
+          <span id="legend"></span>
+        </div>
+      </div>
+      <div class="plug"><i></i><i></i></div>
+    </div>
+    <div class="status" role="status"><span id="stMain" data-t="ready">Bereit</span><span id="stSub"></span></div>
+  </section>
+
+  <main id="main"><div id="inner">
+    <span class="seg wide" data-for="boot"></span><select id="boot" hidden></select>
+
+    <div id="imageRow">
+      <div class="image">
+        <svg class="disc" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="13"/><circle cx="16" cy="16" r="4"/><path d="M16 7a9 9 0 0 1 9 9"/></svg>
+        <div class="what"><b id="imgName"></b><small id="imgMeta"></small></div>
+        <button class="btn sq" id="btnHash" data-tt="checksum" aria-label="Prüfsumme" disabled><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 2 4.5 14M11.5 2 10 14M2.5 5.5h11M2 10.5h11"/></svg></button>
+        <button class="btn" id="btnPick" data-t="pick">Auswählen</button>
+      </div>
+      <ul class="lamps" id="compat"></ul>
+      <ul class="problems" id="problems"></ul>
+    </div>
+
+    <p class="note" id="ddNote" data-t="dd_note" hidden></p>
+    <div class="two" id="layoutOpts">
+      <div class="fld" id="schemeFld"><span data-t="scheme">Partitionsschema</span>
+        <span class="seg" data-for="scheme"></span><select id="scheme" hidden><option value="mbr">MBR</option><option value="gpt">GPT</option></select></div>
+      <div class="fld" id="targetFld"><span data-t="target">Zielsystem</span>
+        <span class="seg" data-for="target"></span><select id="target" hidden></select></div>
+      <label class="fld"><span data-t="fs">Dateisystem</span>
+        <div class="select-wrap"><select id="fs"></select></div></label>
+      <label class="fld"><span data-t="cluster">Clustergröße</span>
+        <div class="select-wrap"><select id="cluster"></select></div></label>
+      <label class="fld span"><span data-t="label">Laufwerksname</span>
+        <input type="text" id="label" spellcheck="false" autocomplete="off" maxlength="32"></label>
+    </div>
+    <div class="fld" id="persistRow" hidden>
+      <span class="persist-head"><label for="persist" data-t="persist">Persistenz</label><output id="persistOut"></output></span>
+      <input type="range" id="persist" min="0" max="64" step="1" value="0">
+    </div>
+
+    <div class="two ticks">
+      <label class="tick"><input type="checkbox" id="optVerify" checked><span data-t="opt_verify">Nach dem Schreiben prüfen</span></label>
+      <div class="tick-row">
+        <label class="tick"><input type="checkbox" id="optBad"><span data-t="opt_bad">Defekte Blöcke suchen</span></label>
+        <div class="select-wrap tiny" id="passWrap"><select id="optPasses" data-tt="passes" aria-label="Durchgänge">
+          <option value="1">1×</option><option value="2">2×</option><option value="3">3×</option><option value="4">4×</option>
+        </select></div>
+      </div>
+      <label class="tick" id="tickQuick"><input type="checkbox" id="optQuick" checked><span data-t="opt_quick">Schnellformatierung</span></label>
+      <label class="tick" id="tickExt"><input type="checkbox" id="optExt" checked><span data-t="opt_ext">Name und Symbol</span></label>
+    </div>
+  </div></main>
+
+  <footer id="foot">
+    <button class="icon" id="btnDownload" data-tt="dl_title" aria-label="ISO herunterladen"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8M4.5 7 8 10.5 11.5 7M2.5 13.5h11"/></svg></button>
+    <button class="icon" id="btnBackup" data-tt="backup_title" aria-label="Sichern"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 2.5h9l2 2v9h-11zM5 2.5v4h5v-4M5 13.5v-4h6v4"/></svg></button>
+    <button class="icon" id="btnRepair" data-tt="repair_title" aria-label="Stick reparieren"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.6 4.3a3.6 3.6 0 0 1-4.7 4.4l-4.6 4.6a1.4 1.4 0 0 1-2-2l4.6-4.6a3.6 3.6 0 0 1 4.5-4.6L9.3 4.2l.4 2 2 .4z"/></svg></button>
+    <button class="icon" id="btnMulti" data-tt="multi_title" aria-label="Mehrere Sticks" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 6.5h3.5v7H2zM6.25 6.5h3.5v7h-3.5zM10.5 6.5H14v7h-3.5zM2.8 6.5v-3h1.9v3M7.05 6.5v-3h1.9v3M11.3 6.5v-3h1.9v3"/></svg></button>
+    <button class="icon" id="btnLog" data-tt="log_tip" aria-label="Protokoll"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3.5h10M3 6.5h10M3 9.5h10M3 12.5h6"/></svg></button>
+    <button class="icon" id="btnSettings" data-tt="nav_settings" aria-label="Einstellungen"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4.5h7M12 4.5h2M2 11.5h2M7 11.5h7"/><circle cx="10.5" cy="4.5" r="1.5"/><circle cx="5.5" cy="11.5" r="1.5"/></svg></button>
+    <button class="icon tip" id="btnTip" data-tt="coffee" aria-label="Kaffee spendieren" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 6h8.5v4.5a3 3 0 0 1-3 3H5.5a3 3 0 0 1-3-3zM11 7h1.2a1.8 1.8 0 0 1 0 3.6H11M5 1.8v2M8.3 1.8v2"/></svg></button>
+    <button class="go" id="btnGo" disabled><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 1 3 9.2h4.2L6 15l6.8-8.4H8.4z"/></svg><span id="goText" data-t="start">Start</span></button>
+    <button class="go stop" id="btnCancel" data-t="cancel" hidden>Abbrechen</button>
+  </footer>
+</div>
+
+<dialog id="dlg" class="dlg">
+  <form method="dialog">
+    <h3 id="dlgTitle"></h3>
+    <div id="dlgBody"></div>
+    <div class="dlg-actions" id="dlgActions"></div>
+  </form>
+</dialog>
+
+<dialog id="dlgWin" class="dlg">
+  <form method="dialog">
+    <h3 data-t="win_title">Windows-Installation anpassen</h3>
+    <p data-t="win_lead">Wird beim Einrichten automatisch angewendet.</p>
+    <div class="stack">
+      <label class="tick"><input type="checkbox" id="wBypass" checked><span data-t="w_bypass">TPM 2.0, Secure Boot und 4 GB RAM nicht prüfen (für ältere PCs)</span></label>
+      <label class="tick"><input type="checkbox" id="wOnline" checked><span data-t="w_online">Ohne Microsoft-Konto einrichten</span></label>
+      <label class="tick"><input type="checkbox" id="wUserOn"><span data-t="w_user">Lokales Konto anlegen:</span></label>
+      <input type="text" id="wUser" class="indent" maxlength="20" data-tp="w_user_ph" placeholder="Benutzername" disabled>
+      <label class="tick"><input type="checkbox" id="wRegional" checked><span data-t="w_regional">Sprache, Region und Tastatur von diesem PC übernehmen</span></label>
+      <label class="tick"><input type="checkbox" id="wPrivacy" checked><span data-t="w_privacy">Datenschutzfragen überspringen</span></label>
+      <label class="tick"><input type="checkbox" id="wBitlocker" checked><span data-t="w_bitlocker">Automatische BitLocker-Verschlüsselung verhindern</span></label>
+    </div>
+    <div class="dlg-actions">
+      <button class="btn ghost" value="cancel" data-t="cancel">Abbrechen</button>
+      <button class="btn ghost" value="plain" data-t="w_plain">Ohne Anpassungen</button>
+      <button class="btn volt" value="ok" id="winOk" data-t="continue">Weiter</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="dlgSettings" class="dlg">
+  <form method="dialog">
+    <h3 data-t="nav_settings">Einstellungen</h3>
+    <label class="set-row"><span data-t="set_lang">Sprache</span>
+      <div class="select-wrap"><select id="setLang">
+        <option value="auto" data-t="lang_auto">Wie das System</option>
+        <option value="de">Deutsch</option><option value="en">English</option>
+      </select></div></label>
+    <label class="set-row"><span data-t="set_linux">Linux-ISOs schreiben</span>
+      <div class="select-wrap"><select id="setLinux">
+        <option value="ask" data-t="linux_ask">Jedes Mal fragen</option>
+        <option value="dd" data-t="linux_dd">DD-Modus (empfohlen)</option>
+        <option value="iso" data-t="linux_iso">ISO-Modus</option>
+      </select></div></label>
+    <label class="set-row"><span data-t="set_verify">Nach dem Schreiben überprüfen</span><input type="checkbox" id="setVerify"></label>
+    <label class="set-row"><span data-t="opt_hdd">USB-Festplatten zeigen</span><input type="checkbox" id="optHdd"></label>
+    <label class="set-row"><span data-t="set_eject">Stick danach auswerfen</span><input type="checkbox" id="setEject"></label>
+
+    <h4 data-t="set_about">Über Flashy</h4>
+    <dl class="about">
+      <dt data-t="developer">Entwickler</dt><dd id="abDev"></dd>
+      <dt data-t="publisher">Herausgeber</dt><dd><a href="#" id="abSite"></a></dd>
+      <dt>Version</dt><dd id="abVer"></dd>
+      <dt data-t="license">Lizenz</dt><dd data-t="license_text">Kostenlos (Flashy-Lizenz)</dd>
+      <dt data-t="system">System</dt><dd id="abOs"></dd>
+    </dl>
+    <div class="dlg-actions">
+      <button class="btn ghost" type="button" id="btnCoffee" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 6h8.5v4.5a3 3 0 0 1-3 3H5.5a3 3 0 0 1-3-3zM11 7h1.2a1.8 1.8 0 0 1 0 3.6H11M5 1.8v2M8.3 1.8v2"/></svg><span data-t="coffee">Kaffee spendieren</span></button>
+      <button class="btn ghost" type="button" id="btnPro" hidden>Flashy Pro</button>
+      <button class="btn" value="close" data-t="close">Schließen</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="dlgPro" class="dlg">
+  <form method="dialog">
+    <h3>Flashy Pro</h3>
+    <p data-t="pro_lead"></p>
+    <ul class="points"><li data-t="pro_1"></li><li data-t="pro_2"></li><li data-t="pro_3"></li></ul>
+    <p data-t="pro_free"></p>
+    <label class="fld"><span data-t="pro_key">Lizenzschlüssel</span>
+      <div class="file-row"><input type="text" id="proKey" spellcheck="false" autocomplete="off"><button class="btn" type="button" id="proUse" data-t="pro_use">Freischalten</button></div></label>
+    <p class="hint" id="proNote" role="status"></p>
+    <div class="dlg-actions">
+      <button class="btn ghost" value="close" data-t="close">Schließen</button>
+      <button class="btn volt" type="button" id="proBuy"></button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="dlgMulti" class="dlg">
+  <form method="dialog">
+    <h3 data-t="multi_title">Mehrere Sticks</h3>
+    <p id="muLead"></p>
+    <div class="drives" id="muList"></div>
+    <label class="fld"><span data-t="company">Firma auf dem Prüfbericht (freiwillig)</span>
+      <input type="text" id="muCompany" maxlength="80" spellcheck="false" autocomplete="off"></label>
+    <div class="dlg-actions">
+      <button class="btn ghost" value="cancel" data-t="cancel">Abbrechen</button>
+      <button class="btn volt" value="ok" id="muGo" data-t="start" disabled>Start</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="dlgRun" class="dlg">
+  <form method="dialog">
+    <h3 id="runTitle"></h3>
+    <div class="drives" id="runList"></div>
+    <p class="hint" id="runNote" role="status"></p>
+    <div class="dlg-actions">
+      <button class="btn ghost" type="button" id="runStop" data-t="cancel">Abbrechen</button>
+      <button class="btn" value="close" id="runClose" data-t="close" hidden>Schließen</button>
+      <button class="btn volt" type="button" id="runReport" data-t="report_save" hidden>Prüfbericht speichern</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="dlgBackup" class="dlg">
+  <form method="dialog">
+    <h3 data-t="backup_title">Stick sichern</h3>
+    <p data-t="backup_lead">Speichert den kompletten Inhalt eines USB-Sticks als Abbild (.img).</p>
+    <label class="fld"><span data-t="slot_drive">Laufwerk</span>
+      <div class="select-wrap"><select id="bkDevice"></select></div></label>
+    <label class="fld" id="bkFmtRow"><span data-t="backup_fmt">Format</span>
+      <div class="select-wrap"><select id="bkFmt"><option value="img" data-t="fmt_img">IMG, 1:1-Kopie</option><option value="vhd" data-t="fmt_vhd">VHD, virtuelle Festplatte</option></select></div></label>
+    <label class="fld"><span data-t="backup_file">Zieldatei</span>
+      <div class="file-row"><input type="text" id="bkPath" readonly><button class="btn" type="button" id="bkPick" data-t="choose">Wählen …</button></div></label>
+    <div class="dlg-actions">
+      <button class="btn ghost" value="cancel" data-t="cancel">Abbrechen</button>
+      <button class="btn volt" value="ok" id="bkGo" data-t="go_backup" disabled>Sichern</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="dlgRepair" class="dlg">
+  <form method="dialog">
+    <h3 data-t="repair_title">Stick reparieren</h3>
+    <p data-t="repair_lead">Setzt einen Stick zurück, der nicht mehr angezeigt wird, keinen Namen hat oder sich nicht formatieren lässt. Alles darauf wird gelöscht.</p>
+    <label class="fld"><span data-t="device">Gerät</span>
+      <div class="select-wrap"><select id="rpDevice"></select></div></label>
+    <label class="fld"><span data-t="repair_name">Neuer Name</span>
+      <input type="text" id="rpLabel" maxlength="11" value="USB" spellcheck="false" autocomplete="off"></label>
+    <p class="hint" id="rpNote"></p>
+    <div class="dlg-actions">
+      <button class="btn ghost" value="cancel" data-t="cancel">Abbrechen</button>
+      <button class="btn volt" value="ok" id="rpGo" data-t="go_repair" disabled>Reparieren</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="dlgDownload" class="dlg">
+  <form method="dialog">
+    <h3 data-t="dl_title">ISO herunterladen</h3>
+    <p data-t="dl_lead">Öffnet die offizielle Download-Seite im Browser.</p>
+    <div class="dl-grid" id="dlList"></div>
+    <div class="dlg-actions"><button class="btn" value="close" data-t="close">Schließen</button></div>
+  </form>
+</dialog>
+
+<dialog id="dlgLog" class="dlg wide">
+  <form method="dialog">
+    <h3 data-t="log">Protokoll</h3>
+    <textarea id="logText" readonly spellcheck="false"></textarea>
+    <div class="dlg-actions">
+      <button class="btn ghost" type="button" id="btnLogClear" data-t="clear">Leeren</button>
+      <button class="btn ghost" type="button" id="btnLogSave" data-t="save">Speichern</button>
+      <button class="btn" value="close" data-t="close">Schließen</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="dlgHash" class="dlg">
+  <form method="dialog">
+    <h3 data-t="checksum">Prüfsumme</h3>
+    <p class="file" id="hashFile"></p>
+    <div class="meter"><div id="hashBar"></div></div>
+    <dl class="hashes" id="hashList"></dl>
+    <label class="fld"><span data-t="hash_compare">Mit der Prüfsumme von der Download-Seite vergleichen</span>
+      <input type="text" id="hashCompare" spellcheck="false"></label>
+    <p class="hint" id="hashMatch"></p>
+    <div class="dlg-actions"><button class="btn" value="close" data-t="close">Schließen</button></div>
+  </form>
+</dialog>
+
+<dialog id="dlgTerms" class="dlg terms">
+  <div class="terms-head"><img src="icon.png" alt="" width="34" height="34"><div><b>Flashy</b><small>KindDE.de · Rayan K.</small></div></div>
+  <div class="terms-text" id="termsText" tabindex="0"></div>
+  <label class="tick"><input type="checkbox" id="termsOk"><span data-t="terms_ok">Ich habe die Nutzungsbedingungen gelesen und bin einverstanden.</span></label>
+  <div class="dlg-actions">
+    <button class="btn ghost" type="button" id="termsNo" data-t="terms_no">Beenden</button>
+    <button class="btn volt" type="button" id="termsYes" data-t="terms_yes" disabled>Weiter</button>
+  </div>
+</dialog>
+
+<script src="i18n.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

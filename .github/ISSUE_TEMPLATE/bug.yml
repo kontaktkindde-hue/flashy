@@ -1,0 +1,26 @@
+name: Bug report / Fehler melden
+description: Something does not work / Etwas klappt nicht
+labels: [bug]
+body:
+  - type: input
+    id: system
+    attributes:
+      label: Your system / Dein System
+      description: "Windows 10, Windows 11, Linux Mint 22, Ubuntu 26.04 …"
+    validations: { required: true }
+  - type: input
+    id: image
+    attributes:
+      label: Image / Abbild
+      description: "File name of the ISO or IMG / Name der ISO- oder IMG-Datei"
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened? / Was ist passiert?
+    validations: { required: true }
+  - type: textarea
+    id: log
+    attributes:
+      label: Log / Protokoll
+      description: "In Flashy: Ctrl+L, then Save / Strg+L, dann Speichern"
+      render: text

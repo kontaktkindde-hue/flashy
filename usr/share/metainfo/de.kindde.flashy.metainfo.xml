@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>de.kindde.flashy</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>LicenseRef-proprietary</project_license>
+  <name>Flashy</name>
+  <summary>Create bootable USB drives from Windows and Linux images</summary>
+  <summary xml:lang="de">Bootfähige USB-Sticks aus Windows- und Linux-Abbildern erstellen</summary>
+  <developer id="de.kindde"><name>Rayan K.</name></developer>
+  <description>
+    <p>Flashy writes Windows and Linux images to USB drives and memory cards. It checks an image before writing and tells you whether it boots on BIOS, UEFI and Secure Boot PCs. After writing it reads the drive back and compares the data.</p>
+    <p xml:lang="de">Flashy schreibt Windows- und Linux-Abbilder auf USB-Sticks und Speicherkarten. Vor dem Schreiben zeigt es, ob das Abbild auf PCs mit BIOS, UEFI und Secure Boot startet. Danach liest es den Stick zurück und vergleicht die Daten.</p>
+  </description>
+  <launchable type="desktop-id">de.kindde.flashy.desktop</launchable>
+  <url type="homepage">https://kindde.de</url>
+  <content_rating type="oars-1.1"/>
+  <releases><release version="2.4.0" date="2026-12-28"/><release version="2.3.0" date="2026-12-22"/></releases>
+</component>

@@ -1,0 +1,18 @@
+Package: flashy
+Version: 2.4.0
+Section: utils
+Priority: optional
+Architecture: all
+Maintainer: Rayan K. <kontakt.kindde@gmail.com>
+Installed-Size: 1132
+Depends: python3 (>= 3.8), python3-gi, gir1.2-gtk-3.0, gir1.2-webkit2-4.1 | gir1.2-webkit2-4.0, python3-bottle, pkexec | policykit-1, util-linux, fdisk, dosfstools, ntfs-3g, exfatprogs | exfat-utils, e2fsprogs
+Recommends: wimtools, grub-pc-bin, udisks2, zstd, dmsetup
+Suggests: syslinux, p7zip-full, udftools
+Homepage: https://kindde.de
+Description: Bootfähige USB-Sticks erstellen (Windows und Linux ISOs)
+ Flashy schreibt Windows- (Vista bis 11) und Linux-ISOs so auf USB-Sticks,
+ dass sie auf alten BIOS- und neuen UEFI-PCs starten, Intel wie AMD.
+ Außerdem: Disk-Abbilder (IMG, VHD, ZIP, XZ), Startprüfung vor dem Schreiben,
+ Windows-Anpassungen, Persistenz, Sicherung und Test auf defekte Blöcke.
+ .
+ Creates bootable USB drives from Windows and Linux ISOs and disk images.

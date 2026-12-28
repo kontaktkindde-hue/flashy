@@ -1,0 +1,83 @@
+Flashy License 1.0
+
+Copyright (c) 2026 Rayan K. (KindDE.de)
+Contact: kontakt.kindde@gmail.com
+
+Flashy is free of charge. The source code is public so that everyone can read
+and check it. All rights not granted here stay with the author.
+
+1. You may
+   a) use Flashy free of charge, privately, at school and at work,
+   b) share complete, unmodified copies free of charge, with this license,
+   c) read the source code, build it, and change it for your own use,
+   d) publish changes in a fork on the platform that hosts the official
+      source code, only to propose them to the official project.
+
+2. You may not, without written permission from the author
+   a) sell or rent Flashy or parts of it, or charge for access to it,
+   b) publish or pass on modified versions, except as in 1 d),
+   c) publish Flashy or parts of it under another name, or as your own work,
+   d) remove or change the author's name, the copyright notices, the links to
+      KindDE.de or this license in any copy you pass on.
+
+3. Paid work that only uses Flashy, such as setting up a computer for a
+   customer, is allowed.
+
+4. Whoever proposes a change to the official project allows the author to use,
+   change and distribute it as part of Flashy, free of charge and permanently.
+
+5. Whoever breaks these rules loses the rights from section 1. They return when
+   the violation ends within 30 days of becoming aware of it.
+
+6. Bundled third-party libraries keep their own licenses. They are listed in
+   usr/share/doc/flashy/copyright. Rights that the law grants and that cannot
+   be waived are not affected.
+
+7. Flashy is provided as it is, without warranty. Liability is excluded as far
+   as the law allows. It remains in cases of intent and gross negligence, for
+   injury to life, body or health, and wherever the law requires it.
+
+------------------------------------------------------------------------------
+
+Flashy-Lizenz 1.0 (deutsche Fassung)
+
+Copyright (c) 2026 Rayan K. (KindDE.de)
+Kontakt: kontakt.kindde@gmail.com
+
+Flashy ist kostenlos. Der Quellcode ist öffentlich, damit jeder ihn lesen und
+prüfen kann. Alle Rechte, die hier nicht eingeräumt werden, bleiben beim Autor.
+
+1. Du darfst
+   a) Flashy kostenlos nutzen, privat, in der Schule und bei der Arbeit,
+   b) vollständige, unveränderte Kopien mit dieser Lizenz kostenlos weitergeben,
+   c) den Quellcode lesen, bauen und für dich selbst ändern,
+   d) Änderungen in einem Fork auf der Plattform zeigen, auf der der offizielle
+      Quellcode liegt, nur um sie dem offiziellen Projekt vorzuschlagen.
+
+2. Du darfst nicht ohne schriftliche Erlaubnis des Autors
+   a) Flashy oder Teile davon verkaufen, vermieten oder Geld für den Zugang
+      verlangen,
+   b) veränderte Fassungen veröffentlichen oder weitergeben, außer nach 1 d),
+   c) Flashy oder Teile davon unter anderem Namen oder als eigenes Werk
+      veröffentlichen,
+   d) in weitergegebenen Kopien den Namen des Autors, die Copyright-Hinweise,
+      die Links zu KindDE.de oder diese Lizenz entfernen oder ändern.
+
+3. Bezahlte Arbeit, die Flashy nur benutzt, ist erlaubt, zum Beispiel das
+   Einrichten eines Computers für einen Kunden.
+
+4. Wer dem offiziellen Projekt eine Änderung vorschlägt, erlaubt dem Autor, sie
+   kostenlos und dauerhaft als Teil von Flashy zu nutzen, zu ändern und zu
+   verbreiten.
+
+5. Wer gegen diese Regeln verstößt, verliert die Rechte aus Punkt 1. Sie leben
+   wieder auf, wenn der Verstoß innerhalb von 30 Tagen ab Kenntnis endet.
+
+6. Mitgelieferte Bibliotheken anderer behalten ihre eigene Lizenz. Sie stehen
+   in usr/share/doc/flashy/copyright. Rechte, die das Gesetz zwingend gibt,
+   bleiben unberührt.
+
+7. Flashy wird so bereitgestellt, wie es ist, ohne Gewähr. Die Haftung ist
+   ausgeschlossen, soweit das Gesetz es erlaubt. Sie bleibt bestehen bei Vorsatz
+   und grober Fahrlässigkeit, bei Schäden an Leben, Körper oder Gesundheit und
+   überall dort, wo das Gesetz sie zwingend vorschreibt.

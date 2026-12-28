@@ -1,0 +1,175 @@
+# Flashy: bootfähige USB-Sticks für Windows und Linux
+
+[![Tests](../../actions/workflows/tests.yml/badge.svg)](../../actions/workflows/tests.yml)
+[![Neueste Version](https://img.shields.io/badge/Version-v2.4.0-ffd60a)](../../releases/latest)
+[![Lizenz: Flashy-Lizenz](https://img.shields.io/badge/Lizenz-Kostenlos%20nutzbar-007ec6)](LICENSE)
+![Für Windows und Linux](https://img.shields.io/badge/System-Windows%20%7C%20Linux-555)
+[![Unterstützen](https://img.shields.io/badge/Unterst%C3%BCtzen-Buy%20Me%20a%20Coffee-ffd60a?logo=buymeacoffee&logoColor=white)](https://buymeacoffee.com/kindde.studio)
+
+[English](README.md) · Deutsch
+
+<img src="docs/logo.svg" width="128" alt="Flashy-Logo">
+
+Flashy schreibt Windows- und Linux-Abbilder auf USB-Sticks und prüft sie vorher und nachher. Kostenlos, mit öffentlichem Quellcode.
+
+| Flashy | Setup |
+|:---:|:---:|
+| <img src="docs/flashy.png" width="400" alt="Flashy mit einem Linux-Mint-Abbild"> | <img src="docs/setup.png" width="400" alt="Setup mit Nutzungsbedingungen"> |
+
+## Funktionen
+
+- Bootfähige USB-Sticks aus Windows 7 bis 11 und aus Linux-Abbildern erstellen
+- ISO, IMG, VHD sowie ZIP, XZ, GZ, BZ2 und ZST ohne vorheriges Entpacken schreiben
+- BIOS und UEFI, mit und ohne Secure Boot
+- Vor dem Schreiben prüfen, ob das Abbild auf Intel/AMD oder ARM startet
+- Startprogramm mit der Secure-Boot-Sperrliste dieses PCs vergleichen (DBX und SBAT)
+- Nach dem Schreiben alles zurücklesen und mit dem Abbild vergleichen
+- Windows 11 ohne TPM-Prüfung und ohne Microsoft-Konto einrichten
+- Windows-Dateien über 4 GB automatisch für FAT32 aufteilen
+- Änderungen auf Ubuntu- und Debian-Sticks behalten (Persistenz)
+- Sticks ohne Namen, ohne Partition oder mit kaputter Tabelle reparieren
+- Defekte Blöcke und Sticks mit gefälschter Größe finden
+- USB-Sticks als IMG oder VHD sichern, DVDs als ISO
+- Mit Fenster und im Terminal, auf Deutsch und Englisch
+
+Fest eingebaute Laufwerke und das laufende System stehen nie zur Auswahl. USB-Festplatten erscheinen nur auf Wunsch.
+
+## Herunterladen
+
+| System | Datei | |
+|---|---|---|
+| **Windows 10 und 11** | [Flashy-Setup-2.4.0.exe](../../releases/latest/download/Flashy-Setup-2.4.0.exe) | Setup mit Eintrag im Startmenü |
+| Windows, ohne Installation | [Flashy-2.4.0-portable.exe](../../releases/latest/download/Flashy-2.4.0-portable.exe) | Eine Datei, direkt starten |
+| **Linux, mit Fenster** | [Flashy-Setup-2.4.0.run](../../releases/latest/download/Flashy-Setup-2.4.0.run) | Nutzt deine Paketverwaltung |
+| Ubuntu, Debian, Mint, Pop!_OS | [flashy_2.4.0_all.deb](../../releases/latest/download/flashy_2.4.0_all.deb) | Paket |
+| Andere Distributionen | [flashy-2.4.0.tar.gz](../../releases/latest/download/flashy-2.4.0.tar.gz) | Quellcode mit `install.sh` |
+
+Alle Versionen stehen unter [Releases](../../releases). Die Prüfsummen sind in `SHA256SUMS`.
+
+## Installieren
+
+### Windows
+
+Setup starten, Nutzungsbedingungen annehmen, fertig. Entfernen geht in den Windows-Einstellungen unter „Apps“.
+
+Windows fragt nach Administratorrechten, weil das Beschreiben eines Sticks sie braucht. Die Dateien sind noch nicht signiert, deshalb kann SmartScreen warnen.
+Fehlt die WebView2 Runtime, wie bei einem frischen Windows 10, bietet das Setup an, sie von Microsoft zu holen.
+
+### Linux
+
+```sh
+sh Flashy-Setup-2.4.0.run
+```
+
+oder mit dem Paket:
+
+```sh
+sudo apt install ./flashy_2.4.0_all.deb
+```
+
+oder aus dem Quellarchiv:
+
+```sh
+tar xf flashy-2.4.0.tar.gz
+cd flashy-2.4.0
+sudo ./install.sh
+```
+
+Setup und Skript kennen apt, dnf, pacman, zypper, apk und xbps. Vorlagen für RPM und AUR liegen in `packaging/`.
+
+## Getestet
+
+Version 2.4.0 in virtuellen Maschinen:
+
+| Geschrieben unter | Abbild | Ergebnis |
+|---|---|---|
+| Windows 11 | Windows 10 | startet mit BIOS, UEFI und Secure Boot, Windows vollständig installiert |
+| Windows 10 | Windows 10 | startet mit Secure Boot |
+| Windows 10 | Linux Mint | startet mit BIOS und Secure Boot |
+| Linux Mint | Windows 10 | startet mit Secure Boot |
+| Linux Mint | Linux Mint | identisch mit dem Abbild |
+
+Andere Distributionen und echte PCs: [Dein Bericht](../../issues) hilft.
+
+## Im Terminal
+
+```console
+$ flashy list
+/dev/sdb         57,3 GB  SanDisk Ultra  DATEN
+
+$ flashy info linuxmint-22.2-cinnamon-64bit.iso
+$ sudo flashy write linuxmint-22.2-cinnamon-64bit.iso /dev/sdb
+```
+
+`sudo flashy repair /dev/sdb` setzt einen Stick zurück. `flashy write --help` zeigt alle Optionen.
+
+<details>
+<summary><b>DD-Modus oder ISO-Modus?</b></summary>
+
+| | DD | ISO |
+|---|---|---|
+| Vorgehen | Abbild 1:1 auf den Stick | Stick formatieren, Dateien kopieren |
+| Gut für | fast alle Linux-Abbilder, Raspberry Pi | Windows, Persistenz |
+| Stick danach | belegt, bis er neu formatiert wird | restlicher Platz nutzbar |
+
+Flashy wählt den passenden Modus selbst.
+
+</details>
+
+<details>
+<summary><b>Selbst bauen</b></summary>
+
+```sh
+python3 usr/lib/flashy/run.py       # aus dem Quellordner starten
+python3 -m pytest tests -q          # braucht kein Root und kein Laufwerk
+./build.sh                          # Pakete nach dist/
+.\Build-Windows.ps1                 # Flashy.exe und Setup, unter Windows
+```
+
+Voraussetzungen: Python 3.8, GTK 3 mit WebKit2GTK, polkit, util-linux, dosfstools.
+Je nach Aufgabe: `ntfs-3g`, `exfatprogs`, `wimlib`, `zstd`, `udftools`, `grub` für i386-pc.
+
+| Datei | Aufgabe |
+|---|---|
+| `job.py` | Ablauf eines Auftrags |
+| `rawio.py` | Lesen und Schreiben auf dem Laufwerk |
+| `secureboot.py` | Abgleich mit der Secure-Boot-Sperrliste |
+| `isoinfo.py`, `diskimage.py` | Abbilder erkennen und lesen |
+| `platform_linux.py`, `platform_windows.py` | Laufwerke, Partitionen, Einhängen |
+| `api.py`, `ui/` | Fenster |
+| `cli.py` | Terminal |
+| `installer/` | Setup für Windows und Linux |
+
+Unter Linux läuft das Fenster ohne Root-Rechte. Nur der Schreibvorgang startet über polkit als eigener Prozess.
+
+</details>
+
+## Hilfe und Kontakt
+
+- Etwas klappt nicht: [Fehler melden](../../issues/new/choose)
+- Sicherheit: siehe [SECURITY.md](SECURITY.md)
+- Mail: [kontakt.kindde@gmail.com](mailto:kontakt.kindde@gmail.com)
+- Webseite: [kindde.de](https://kindde.de)
+- Änderungen: [CHANGELOG.md](CHANGELOG.md)
+
+## Flashy unterstützen
+
+Flashy ist kostenlos. Wenn es dir Zeit gespart hat, freue ich mich über einen Kaffee.
+
+[<img src="docs/coffee-de.svg" width="250" alt="Kaffee spendieren">](https://buymeacoffee.com/kindde.studio)
+
+Ein Stern auf GitHub und ein Fehlerbericht helfen genauso.
+
+## Lizenz
+
+Flashy wurde von Rayan K., [KindDE.de](https://kindde.de), gemacht. Es ist kostenlos nutzbar unter der [Flashy-Lizenz](LICENSE):
+
+| Erlaubt | Nicht erlaubt |
+|---|---|
+| Kostenlos nutzen, privat und bei der Arbeit | Verkaufen oder Geld für den Zugang verlangen |
+| Unverändert und kostenlos weitergeben | Unter anderem Namen oder als eigenes Werk veröffentlichen |
+| Code lesen und für sich selbst ändern | Veränderte Fassungen weitergeben |
+| Änderungen als Pull Request vorschlagen | Autor, Links oder Lizenz entfernen |
+
+Es gilt der vollständige Text in [LICENSE](LICENSE). Mitgelieferte Bibliotheken: siehe `usr/share/doc/flashy/copyright`.
+Windows ist eine Marke von Microsoft, Linux eine Marke von Linus Torvalds. Flashy ist mit ihnen nicht verbunden.

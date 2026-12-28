@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Flashy
+GenericName=Bootfähige USB-Sticks erstellen
+Comment=Bootfähige USB-Sticks für Windows und Linux – von Rayan K. (KindDE.de)
+Exec=/usr/bin/flashy
+Icon=flashy
+Terminal=false
+Categories=System;
+Keywords=usb;iso;boot;stick;windows;linux;flash;
+StartupNotify=true
+StartupWMClass=de.kindde.flashy
+SingleMainWindow=true
