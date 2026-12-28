@@ -37,7 +37,8 @@ def need(tool):
 
 
 @pytest.fixture(autouse=True)
-def _german():
+def _german(monkeypatch):
+    monkeypatch.setenv("LC_ALL", "de_DE.UTF-8")
     set_lang("de")
 
 
