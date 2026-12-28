@@ -1,6 +1,6 @@
 # Flashy: bootable USB drives for Windows and Linux
 
-[![Tests](../../actions/workflows/tests.yml/badge.svg)](../../actions/workflows/tests.yml)
+[![Tests](../../actions/workflows/tests.yml/badge.svg?branch=main)](../../actions/workflows/tests.yml)
 [![Latest release](https://img.shields.io/badge/Latest%20Release-v2.4.0-ffd60a)](../../releases/latest)
 [![License: Flashy License](https://img.shields.io/badge/License-Free%20to%20use-007ec6)](LICENSE)
 ![Platform: Windows and Linux](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux-555)

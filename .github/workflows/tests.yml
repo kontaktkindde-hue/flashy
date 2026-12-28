@@ -9,7 +9,7 @@ jobs:
   linux:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: sudo apt-get update && sudo apt-get install -y python3-pytest python3-gi python3-bottle dosfstools mtools ntfs-3g exfatprogs wimtools zstd genisoimage
       - run: ./build.sh
       - run: python3 -m pytest tests -q

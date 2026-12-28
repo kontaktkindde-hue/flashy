@@ -1,6 +1,6 @@
 # Flashy: bootfähige USB-Sticks für Windows und Linux
 
-[![Tests](../../actions/workflows/tests.yml/badge.svg)](../../actions/workflows/tests.yml)
+[![Tests](../../actions/workflows/tests.yml/badge.svg?branch=main)](../../actions/workflows/tests.yml)
 [![Neueste Version](https://img.shields.io/badge/Version-v2.4.0-ffd60a)](../../releases/latest)
 [![Lizenz: Flashy-Lizenz](https://img.shields.io/badge/Lizenz-Kostenlos%20nutzbar-007ec6)](LICENSE)
 ![Für Windows und Linux](https://img.shields.io/badge/System-Windows%20%7C%20Linux-555)
