@@ -99,7 +99,10 @@ Windows To Go, version 2.5.0 in virtual machines:
 | Windows 11 | Windows 10 Pro (MBR) | starts with BIOS, UEFI and Secure Boot |
 | Windows 11 | Windows 10 Pro (GPT) | starts with UEFI and Secure Boot |
 
-Other distributions and real PCs: [your report](../../issues) helps.
+**On a real PC:** Linux Mint stick written with Flashy, booted, and Linux Mint installed from it without problems.
+Windows 10 and 11 were tested in virtual machines because no other PC was available.
+
+Other distributions and more real PCs: [your report](../../issues) helps.
 
 ## Windows To Go
 
