@@ -13,7 +13,7 @@ import time
 import zipfile
 import zlib
 
-from . import bootcfg, bootmsg, diskimage, isoinfo, rawio
+from . import bootcfg, bootmsg, diskimage, isoinfo, rawio, wtg
 from .i18n import T, get_lang, set_lang
 from .util import (FAT32_MAX_FILE, IS_WINDOWS, MiB, Cancelled, Interrupted, JobError, Progress, RateMeter,
                    device_gone_message, human_size)
@@ -107,7 +107,9 @@ class Job:
             else:
                 if o.get("badblocks"):
                     self._bad_blocks()
-                if o.get("boot") == "image" and o.get("write_mode") == "dd":
+                if o.get("boot") == "image" and o.get("write_mode") == "wtg":
+                    self._run_wtg()
+                elif o.get("boot") == "image" and o.get("write_mode") == "dd":
                     self._run_dd()
                 else:
                     self._run_iso_or_format()
@@ -362,6 +364,82 @@ class Job:
                     raise
                 self.log(T("BIOS-Startmeldung konnte nicht geschrieben werden: {e}",
                            "Could not write BIOS boot message: {e}", e=e))
+
+    def _run_wtg(self):
+        """Windows To Go: entpackt Windows auf das Laufwerk, sodass es direkt davon startet."""
+        o, dev, info = self.o, self.dev, self.o.get("image_info") or {}
+        edition = next((e for e in info.get("editions") or [] if e["index"] == int(o.get("edition") or 0)), None)
+        if not edition:
+            raise JobError(T("Diese Windows-Edition gibt es im Abbild nicht.", "The image does not contain this Windows edition."))
+        reason = self.plat.wtg_missing()
+        if reason:
+            raise JobError(reason)
+        need = wtg.space_needed(edition)
+        if dev["size"] < need:
+            raise JobError(T("Windows To Go braucht mindestens {a}, das Laufwerk hat {b}.",
+                             "Windows To Go needs at least {a}, the drive has {b}.",
+                             a=human_size(need), b=human_size(dev["size"])))
+        scheme = "gpt" if o.get("scheme") == "gpt" else "mbr"
+        target = "uefi" if scheme == "gpt" else o.get("target", "both")
+        efi, bios = target in ("uefi", "both"), target in ("bios", "both") and edition["arch"] in ("x64", "x86")
+
+        self.p.set_step(T("ISO wird geöffnet", "Opening ISO"), 0)
+        src = self.plat.mount_iso(o["image"], self.log)
+        if not src:
+            raise JobError(T("Die ISO lässt sich nicht einhängen.", "The ISO cannot be mounted."))
+        self.mounts.append(("iso", src))
+        wim = os.path.join(src, _ci_path(src, info["install_wim"]["path"].lstrip("/")))
+
+        self.p.set_step(T("Partitionstabellen werden gelöscht", "Deleting partition tables"), 0)
+        self.plat.wipe(dev, self.log)
+        if not o.get("quick", True):
+            self.p.set_step(T("Vollständige Formatierung: Laufwerk wird überschrieben",
+                              "Full format: overwriting the drive"), 0)
+            rawio.zero_device(dev["raw"], dev["size"], self.p)
+        self.p.set_step(T("Partitionen werden erstellt ({s})", "Creating partitions ({s})", s=scheme.upper()), 0)
+        layout = [{"fs": "fat32", "name": "BOOT", "size": wtg.BOOT_SIZE, "esp": True}, {"fs": "ntfs", "name": "Windows"}]
+        boot, main = self._parts = self.plat.partition(dev, scheme, layout, bios, self.log)
+        label = sanitize_label(o.get("label") or "Windows", "ntfs")
+        self.p.set_step(T("Formatiere {f} – „{l}“", "Formatting {f} – \"{l}\"", f="NTFS", l=label), 0)
+        self.plat.format(boot, "fat32", "BOOT", None, self.log, dev=dev, part_size=wtg.BOOT_SIZE)
+        self.plat.format(main, "ntfs", label, None, self.log, dev=dev)
+        self.summary.update({"mode": "wtg", "fs": "ntfs", "label": label, "scheme": scheme, "edition": edition["name"]})
+        self.log(T("Edition: {n}", "Edition: {n}", n=edition["name"]))
+
+        self.plat.apply_image(wim, edition["index"], main, self.p)
+        win = self.plat.mount(main, self.log)
+        self.mounts.append(("dst", win))
+        if o.get("verify", True) and hasattr(self.plat, "image_files"):
+            self.p.set_step(T("Kopierte Dateien werden überprüft", "Verifying copied files"), 0)
+            n = wtg.verify_files(win, self.plat.image_files(wim, edition["index"]), self.p, _forget_cached)
+            self.log(T("Überprüfung erfolgreich – {n} Dateien sind identisch.",
+                       "Verification successful – {n} files are identical.", n=n))
+            self.summary["verified"] = True
+
+        self.p.set_step(T("Windows wird angepasst", "Adjusting Windows"), 95)
+        opts = o.get("win") or {}
+        if opts.get("offline_disks", True):
+            self.summary["offline_disks"] = wtg.protect_internal_disks(win, self.log)
+        wtg.write_unattend(win, bootcfg.autounattend({**opts, "wtg": True}, self._locale()))
+
+        self.p.set_step(T("Startdateien werden geschrieben", "Writing boot files"), 97)
+        mnt = self.plat.mount(boot, self.log)
+        self.mounts.append(("dst", mnt))
+        done = self.plat.wtg_boot(dev, win, mnt, edition, efi, bios, self.log)
+        if efi and not done["efi"]:
+            self.summary["warnings"].append("wtg_no_uefi")
+        if done["bios"]:
+            done["bios"] = bool(self.plat.install_bios_windows(dev, boot, mnt, src, "fat32", self.log))
+        self.summary.update({"bios_boot": done["bios"], "uefi_boot": done["efi"]})
+        if o.get("ext_label"):
+            bootcfg.write_extended_label(win, o.get("label") or label, self.log)
+
+        self.p.set_step(T("Daten werden auf das Laufwerk geschrieben (Sync)", "Flushing data to the drive (sync)"), 99)
+        self.plat.sync(self.log)
+        self._unmount_all()
+        if not done["bios"]:
+            bootmsg.write_mbr(dev["raw"], "bios_no_loader" if bios else "bios_uefi_only", self.lang)
+        self.plat.wtg_finish(dev, scheme, self.log)
 
     def _ensure_uefi(self, dst: str, info: dict):
         """Sorgt für EFI/BOOT/BOOTX64.EFI: echter Loader (Windows 7) oder eine Erklärung beim Start."""

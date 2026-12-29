@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -207,6 +208,48 @@ def run(cmd, *, check=True, input_text=None, timeout=None, log=None, env=None) -
         tail = msg[-1] if msg else f"exit {proc.returncode}"
         raise JobError(T("Befehl fehlgeschlagen ({n}): {t}", "Command failed ({n}): {t}", n=name, t=tail))
     return proc
+
+
+def stream(cmd, on_line, *, check_cancel=lambda: None, log=None) -> None:
+    """Führt einen langen Befehl aus und reicht jede Ausgabezeile sofort weiter (auch solche, die mit \\r enden)."""
+    if log:
+        log("$ " + " ".join(str(c) for c in cmd))
+    from .i18n import T
+    name = os.path.basename(str(cmd[0]))
+    kwargs = {"creationflags": 0x08000000} if IS_WINDOWS else {}
+    try:
+        proc = subprocess.Popen(host_cmd(cmd), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, bufsize=0, **kwargs)
+    except FileNotFoundError as e:
+        raise JobError(T("Programm nicht gefunden: {n}. Bitte installieren.", "Program not found: {n}. Please install it.",
+                         n=name)) from e
+    tail, buf = [], b""
+    try:
+        while True:
+            chunk = proc.stdout.read(4096)
+            check_cancel()
+            buf += chunk or b"\n"
+            *lines, buf = re.split(rb"[\r\n]+", buf)
+            for raw in lines:
+                line = _decode(raw).strip()
+                if line and not on_line(line):
+                    tail = (tail + [line])[-30:]
+            if not chunk:
+                break
+        code = proc.wait()
+    except BaseException:
+        proc.kill()
+        proc.wait()
+        raise
+    finally:
+        proc.stdout.close()
+    if log and tail:
+        log("\n".join(tail)[-2000:])
+    if code != 0:
+        if any(m in "\n".join(tail).lower() for m in DEVICE_GONE_MARKERS):
+            raise JobError(device_gone_message(name))
+        raise JobError(T("Befehl fehlgeschlagen ({n}): {t}", "Command failed ({n}): {t}", n=name,
+                         t=tail[-1] if tail else f"exit {code}"))
 
 
 def powershell(script: str, *, check=True, log=None, timeout=None) -> subprocess.CompletedProcess:

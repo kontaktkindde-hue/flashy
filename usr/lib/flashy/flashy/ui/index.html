@@ -42,15 +42,21 @@
       <ul class="problems" id="problems"></ul>
     </div>
 
+    <div class="two" id="useRow" hidden>
+      <div class="fld" id="useFld"><span data-t="use">Verwendung</span>
+        <span class="seg" data-for="use"></span><select id="use" hidden></select></div>
+      <label class="fld" id="editionFld"><span data-t="edition">Edition</span>
+        <div class="select-wrap"><select id="edition"></select></div></label>
+    </div>
     <p class="note" id="ddNote" data-t="dd_note" hidden></p>
     <div class="two" id="layoutOpts">
       <div class="fld" id="schemeFld"><span data-t="scheme">Partitionsschema</span>
         <span class="seg" data-for="scheme"></span><select id="scheme" hidden><option value="mbr">MBR</option><option value="gpt">GPT</option></select></div>
       <div class="fld" id="targetFld"><span data-t="target">Zielsystem</span>
         <span class="seg" data-for="target"></span><select id="target" hidden></select></div>
-      <label class="fld"><span data-t="fs">Dateisystem</span>
+      <label class="fld" id="fsFld"><span data-t="fs">Dateisystem</span>
         <div class="select-wrap"><select id="fs"></select></div></label>
-      <label class="fld"><span data-t="cluster">Clustergröße</span>
+      <label class="fld" id="clusterFld"><span data-t="cluster">Clustergröße</span>
         <div class="select-wrap"><select id="cluster"></select></div></label>
       <label class="fld span"><span data-t="label">Laufwerksname</span>
         <input type="text" id="label" spellcheck="false" autocomplete="off" maxlength="32"></label>
@@ -96,10 +102,11 @@
 
 <dialog id="dlgWin" class="dlg">
   <form method="dialog">
-    <h3 data-t="win_title">Windows-Installation anpassen</h3>
-    <p data-t="win_lead">Wird beim Einrichten automatisch angewendet.</p>
+    <h3 data-t="win_title">Windows anpassen</h3>
+    <p id="winLead" data-t="win_lead">Wird beim Einrichten automatisch angewendet.</p>
     <div class="stack">
-      <label class="tick"><input type="checkbox" id="wBypass" checked><span data-t="w_bypass">TPM 2.0, Secure Boot und 4 GB RAM nicht prüfen (für ältere PCs)</span></label>
+      <label class="tick" id="wDisksRow"><input type="checkbox" id="wDisks" checked><span data-t="w_disks">Interne Festplatten ausgeschaltet lassen</span></label>
+      <label class="tick" id="wBypassRow"><input type="checkbox" id="wBypass" checked><span data-t="w_bypass">TPM 2.0, Secure Boot und 4 GB RAM nicht prüfen (für ältere PCs)</span></label>
       <label class="tick"><input type="checkbox" id="wOnline" checked><span data-t="w_online">Ohne Microsoft-Konto einrichten</span></label>
       <label class="tick"><input type="checkbox" id="wUserOn"><span data-t="w_user">Lokales Konto anlegen:</span></label>
       <input type="text" id="wUser" class="indent" maxlength="20" data-tp="w_user_ph" placeholder="Benutzername" disabled>

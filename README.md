@@ -1,7 +1,7 @@
 # Flashy: bootable USB drives for Windows and Linux
 
 [![Tests](../../actions/workflows/tests.yml/badge.svg?branch=main)](../../actions/workflows/tests.yml)
-[![Latest release](https://img.shields.io/badge/Latest%20Release-v2.4.0-ffd60a)](../../releases/latest)
+[![Latest release](https://img.shields.io/badge/Latest%20Release-v2.5.0-ffd60a)](../../releases/latest)
 [![License: Flashy License](https://img.shields.io/badge/License-Free%20to%20use-007ec6)](LICENSE)
 ![Platform: Windows and Linux](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux-555)
 [![Support](https://img.shields.io/badge/Support-Buy%20Me%20a%20Coffee-ffd60a?logo=buymeacoffee&logoColor=white)](https://buymeacoffee.com/kindde.studio)
@@ -25,6 +25,7 @@ Flashy writes Windows and Linux images to USB drives and checks them before and 
 - Compare the boot loader with this PC's Secure Boot revocation list (DBX and SBAT)
 - Read the whole drive back after writing and compare it with the image
 - Set up Windows 11 without the TPM check and without a Microsoft account
+- Put a complete Windows on a USB drive that starts on other PCs (Windows To Go), with the internal disks switched off if you like
 - Split Windows files over 4 GB automatically for FAT32
 - Keep changes on Ubuntu and Debian drives (persistence)
 - Repair drives with no name, no partition or a broken table
@@ -38,11 +39,11 @@ Built-in disks and the running system are never offered. USB hard drives only ap
 
 | System | File | |
 |---|---|---|
-| **Windows 10 and 11** | [Flashy-Setup-2.4.0.exe](../../releases/latest/download/Flashy-Setup-2.4.0.exe) | Setup with Start menu entry |
-| Windows, no installation | [Flashy-2.4.0-portable.exe](../../releases/latest/download/Flashy-2.4.0-portable.exe) | One file, start it directly |
-| **Linux, with a window** | [Flashy-Setup-2.4.0.run](../../releases/latest/download/Flashy-Setup-2.4.0.run) | Uses your package manager |
-| Ubuntu, Debian, Mint, Pop!_OS | [flashy_2.4.0_all.deb](../../releases/latest/download/flashy_2.4.0_all.deb) | Package |
-| Other distributions | [flashy-2.4.0.tar.gz](../../releases/latest/download/flashy-2.4.0.tar.gz) | Source with `install.sh` |
+| **Windows 10 and 11** | [Flashy-Setup-2.5.0.exe](../../releases/latest/download/Flashy-Setup-2.5.0.exe) | Setup with Start menu entry |
+| Windows, no installation | [Flashy-2.5.0-portable.exe](../../releases/latest/download/Flashy-2.5.0-portable.exe) | One file, start it directly |
+| **Linux, with a window** | [Flashy-Setup-2.5.0.run](../../releases/latest/download/Flashy-Setup-2.5.0.run) | Uses your package manager |
+| Ubuntu, Debian, Mint, Pop!_OS | [flashy_2.5.0_all.deb](../../releases/latest/download/flashy_2.5.0_all.deb) | Package |
+| Other distributions | [flashy-2.5.0.tar.gz](../../releases/latest/download/flashy-2.5.0.tar.gz) | Source with `install.sh` |
 
 All versions are under [Releases](../../releases). The checksums are in `SHA256SUMS`.
 
@@ -58,20 +59,20 @@ If the WebView2 Runtime is missing, as on a fresh Windows 10, the setup offers t
 ### Linux
 
 ```sh
-sh Flashy-Setup-2.4.0.run
+sh Flashy-Setup-2.5.0.run
 ```
 
 or with the package:
 
 ```sh
-sudo apt install ./flashy_2.4.0_all.deb
+sudo apt install ./flashy_2.5.0_all.deb
 ```
 
 or from the source archive:
 
 ```sh
-tar xf flashy-2.4.0.tar.gz
-cd flashy-2.4.0
+tar xf flashy-2.5.0.tar.gz
+cd flashy-2.5.0
 sudo ./install.sh
 ```
 
@@ -89,7 +90,27 @@ Version 2.4.0 in virtual machines:
 | Linux Mint | Windows 10 | starts with Secure Boot |
 | Linux Mint | Linux Mint | identical to the image |
 
+Windows To Go, version 2.5.0 in virtual machines:
+
+| Written on | Windows | Result |
+|---|---|---|
+| Linux Mint | Windows 10 Pro (MBR) | starts with BIOS, UEFI and Secure Boot |
+| Linux Mint | Windows 11 Pro (GPT) | starts with UEFI and Secure Boot |
+| Windows 11 | Windows 10 Pro (MBR) | starts with BIOS, UEFI and Secure Boot |
+| Windows 11 | Windows 10 Pro (GPT) | starts with UEFI and Secure Boot |
+
 Other distributions and real PCs: [your report](../../issues) helps.
+
+## Windows To Go
+
+Pick a Windows ISO, choose “Windows To Go” and the edition. Flashy unpacks Windows onto the drive, and it starts from there on other PCs.
+
+- Use a fast drive, best a USB SSD with 64 GB or more. The minimum depends on the edition, about 16 GB for Windows 10 and 21 GB for Windows 11.
+- The internal disks of the PC stay switched off by default. You can turn this off before writing.
+- The first start takes a while because Windows sets itself up.
+- You need your own Windows license.
+
+In the terminal: `sudo flashy write Win11.iso /dev/sdb --to-go "Windows 11 Pro"`, with `--internal-disks` to keep the internal disks available.
 
 ## In the terminal
 

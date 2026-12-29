@@ -83,6 +83,7 @@ class Api:
             "pro": {"available": pro.available(), "active": pro.active(), "url": PRO_URL, "price": PRO_PRICE},
             "persistence": not IS_WINDOWS,
             "can_split_wim": bool(getattr(self._plat, "can_split_wim", lambda: True)()),
+            "wtg_missing": self._plat.wtg_missing(),
             "lang": self._lang(),
             "settings": dict(self._settings),
             "terms": None if terms.accepted(self._settings) else terms.text(self._lang()),
@@ -133,6 +134,9 @@ class Api:
             height = max(MIN_HEIGHT, min(height, cap))
             if height != int(win.height):
                 win.resize(int(win.width), height)
+                keep = getattr(self._plat, "keep_on_screen", None)
+                if keep:
+                    keep(win.native.Handle.ToInt64())
             return True
         except Exception:
             return False

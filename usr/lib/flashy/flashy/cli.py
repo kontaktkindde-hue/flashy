@@ -41,6 +41,12 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("--fs", choices=("fat32", "ntfs", "exfat"), default="fat32", help=T("nur ISO-Modus", "ISO mode only"))
     s.add_argument("--persistence", type=int, default=0, metavar="GB",
                    help=T("Platz für dauerhafte Änderungen (Ubuntu, Debian)", "space for persistent changes (Ubuntu, Debian)"))
+    s.add_argument("--to-go", nargs="?", const="", metavar=T("EDITION", "EDITION"),
+                   help=T("Windows To Go: Windows läuft direkt vom Laufwerk; Nummer oder Name der Edition",
+                          "Windows To Go: Windows runs directly from the drive; number or name of the edition"))
+    s.add_argument("--user", metavar="NAME", default="", help=T("lokales Konto für Windows To Go", "local account for Windows To Go"))
+    s.add_argument("--internal-disks", action="store_true",
+                   help=T("Windows To Go darf auf interne Festplatten zugreifen", "let Windows To Go access internal disks"))
     s.add_argument("--no-verify", action="store_true", help=T("nach dem Schreiben nicht prüfen", "skip verification"))
     s.add_argument("--eject", action="store_true", help=T("danach auswerfen", "eject afterwards"))
     s.add_argument("--all", action="store_true", help=T("auch USB-Festplatten erlauben", "allow USB hard disks"))
@@ -111,6 +117,8 @@ def _info(a) -> int:
         if key in c:
             print(f"  {name:<11} {mark.get(c[key], c[key])}")
     print(f"  {T('Modus', 'Mode'):<11} {info['recommended_mode'].upper()}")
+    for k, e in enumerate(info["editions"]):
+        print(f"  {'Windows To Go' if not k else '':<15} {e['index']:>2}  {e['name']}  {T('ab', 'from')} {human_size(e['need'])}")
     for p in info["problems"]:
         title, detail, fix = _problem_text(p["code"])
         print(f"  {'✕' if p['level'] == 'error' else '!'} {title}: {detail} {fix}".rstrip())
@@ -206,6 +214,14 @@ def _pro(a) -> int:
     return 0
 
 
+def _edition(info: dict, wanted: str) -> dict | None:
+    """Edition nach Nummer oder Name; ohne Angabe die einzige oder Windows Pro."""
+    found = info["editions"]
+    if not wanted:
+        return found[0] if len(found) == 1 else next((e for e in found if e["name"].endswith(" Pro")), None)
+    return next((e for e in found if wanted.lower() in (str(e["index"]), e["name"].lower())), None)
+
+
 def _write(a) -> int:
     many = len(a.device) > 1 or bool(a.report)
     if many and not pro.available():
@@ -225,17 +241,25 @@ def _write(a) -> int:
     if len(devs) > multi.MAX_DRIVES:
         return _err(T("Höchstens {n} Sticks auf einmal.", "At most {n} drives at once.", n=multi.MAX_DRIVES))
     mode = a.mode if a.mode != "auto" else ("iso" if a.persistence else info["recommended_mode"])
+    edition = None
+    if a.to_go is not None:
+        edition = _edition(info, a.to_go)
+        if edition is None:
+            return _err(T("Für Windows To Go bitte eine Edition angeben. „flashy info“ zeigt die Liste.",
+                          "Please pass an edition for Windows To Go. “flashy info” shows the list."))
+        mode = "wtg"
     if a.persistence and (mode != "iso" or not info["persistence"]):
         return _err(T("Persistenz geht nur im ISO-Modus mit Ubuntu- oder Debian-Abbildern.",
                       "Persistence only works in ISO mode with Ubuntu or Debian images."))
     for dev in devs:
-        print(f"{info['name']} → {dev['path']}  {dev['name']}  {human_size(dev['size'])}  ({mode.upper()})")
+        print(f"{info['name']} → {dev['path']}  {dev['name']}  {human_size(dev['size'])}  ({edition['name'] + ', To Go' if edition else mode.upper()})")
     rc = _confirm(a)
     if rc:
         return rc
     opts = {"action": "flash", "device": devs[0], "image": info["path"], "image_info": info, "boot": "image",
             "write_mode": mode, "scheme": a.scheme, "target": a.target, "fs": a.fs, "cluster": None,
-            "label": info["label"] or "FLASHY", "quick": True, "ext_label": False, "verify": not a.no_verify,
+            "label": "Windows" if edition else info["label"] or "FLASHY", "edition": edition and edition["index"],
+            "win": {"no_bitlocker": True, "bypass_online": True, "local_user": a.user, "offline_disks": not a.internal_disks} if edition else {}, "quick": True, "ext_label": False, "verify": not a.no_verify,
             "persistence_mb": a.persistence * 1024, "eject": a.eject}
     return _run_many(opts, devs, a.report) if many else _run(opts)
 

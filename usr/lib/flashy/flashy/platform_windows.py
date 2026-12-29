@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import string
 import struct
@@ -16,7 +17,7 @@ import tempfile
 import time
 
 from .i18n import T
-from .util import GiB, JobError, powershell, run, win_exe
+from .util import GiB, JobError, powershell, run, stream, win_exe
 
 FS_WIN = {"fat32": "FAT32", "ntfs": "NTFS", "exfat": "exFAT"}
 
@@ -221,6 +222,24 @@ class WindowsPlatform:
                 self._diskpart(["rescan"], log)
         time.sleep(1)
 
+    def _patiently(self, lines: list, log):
+        """Neue Partitionen meldet Windows manchmal erst nach einigen Sekunden."""
+        for attempt in range(6):
+            try:
+                return self._diskpart(lines, log)
+            except JobError:
+                if attempt == 5:
+                    raise
+                time.sleep(2)
+                self._diskpart(["rescan"], log)
+
+    def _drop_reserved_partition(self, disk: str, log):
+        """Auf USB-Festplatten legt „convert gpt“ vorn eine MSR-Partition an, auf Sticks nicht."""
+        try:
+            self._diskpart([disk, "select partition 1", "delete partition override"], log)
+        except JobError:
+            log(T("Keine reservierte Partition vorhanden.", "No reserved partition present."))
+
     def reread(self, dev: dict, log):
         if MODERN:
             powershell("Update-HostStorageCache", check=False, log=log)
@@ -229,20 +248,25 @@ class WindowsPlatform:
         time.sleep(1.5)
 
     def partition(self, dev: dict, scheme: str, layout: list, bios_active: bool, log) -> list:
-        lines = [f"select disk {int(dev['index'])}", "clean", "convert gpt" if scheme == "gpt" else "convert mbr"]
-        letters = []
-        for i, part in enumerate(layout):
+        disk = f"select disk {int(dev['index'])}"
+        self._diskpart([disk, "clean", "convert gpt" if scheme == "gpt" else "convert mbr"], log)
+        if scheme == "gpt":
+            self._drop_reserved_partition(disk, log)
+        lines, letters = [disk], []
+        for part in layout:
             size = part.get("size")
             create = "create partition primary align=1024"
             if size:
                 create += f" size={max(1, int(size) // (1024 * 1024))}"
             lines.append(create)
-            if i == 0 and bios_active and scheme == "mbr":
-                lines.append("active")
+        self._diskpart(lines, log)
+        for i in range(len(layout)):
             letter = self._free_letter(exclude=letters)
             letters.append(letter)
-            lines.append(f"assign letter={letter}")
-        self._diskpart(lines, log)
+            lines = [disk, f"select partition {i + 1}"]
+            if i == 0 and bios_active and scheme == "mbr":
+                lines.append("active")
+            self._patiently([*lines, f"assign letter={letter}"], log)
         self.reread(dev, log)
         return [f"{x}:" for x in letters]
 
@@ -313,6 +337,66 @@ class WindowsPlatform:
     def split_wim(self, src: str, dst_dir: str, log, part_mb: int = 3800):
         run([win_exe("dism.exe"), "/English", "/Split-Image", f"/ImageFile:{src}",
              f"/SWMFile:{os.path.join(dst_dir, 'install.swm')}", f"/FileSize:{part_mb}"], log=log, timeout=7200)
+
+    @staticmethod
+    def keep_on_screen(hwnd: int):
+        """Schiebt das Fenster hoch, wenn sein unterer Rand hinter der Taskleiste liegt."""
+        import ctypes
+        from ctypes import wintypes
+
+        class MonitorInfo(ctypes.Structure):
+            _fields_ = [("size", wintypes.DWORD), ("monitor", wintypes.RECT), ("work", wintypes.RECT), ("flags", wintypes.DWORD)]
+
+        user32, rect, info = ctypes.WinDLL("user32"), wintypes.RECT(), MonitorInfo(ctypes.sizeof(MonitorInfo))
+        user32.MonitorFromWindow.restype = wintypes.HMONITOR
+        user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
+        user32.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, ctypes.POINTER(MonitorInfo)]
+        user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+        user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND] + [ctypes.c_int] * 4 + [wintypes.UINT]
+        if not (user32.GetWindowRect(hwnd, ctypes.byref(rect))
+                and user32.GetMonitorInfoW(user32.MonitorFromWindow(hwnd, 2), ctypes.byref(info))):
+            return
+        over = rect.bottom - info.work.bottom
+        if over > 0:
+            user32.SetWindowPos(hwnd, None, rect.left, max(info.work.top, rect.top - over), 0, 0, 0x0001 | 0x0004 | 0x0010)
+
+    def wtg_missing(self) -> str | None:
+        return None if MODERN else T("Windows To Go lässt sich ab Windows 8 erstellen.", "Windows To Go can be created on Windows 8 or later.")
+
+    def apply_image(self, wim: str, index: int, part: str, progress):
+        progress.set_step(T("Windows wird entpackt", "Extracting Windows"), 0)
+
+        def on_line(line):
+            m = re.search(r"(\d+)[.,]\d%", line)
+            if m:
+                progress.update(int(m[1]))
+            return bool(m)
+
+        with tempfile.TemporaryDirectory(prefix="flashy-dism-", ignore_cleanup_errors=True) as scratch:
+            stream([win_exe("dism.exe"), "/English", "/Apply-Image", f"/ImageFile:{wim}", f"/Index:{index}",
+                    f"/ApplyDir:{part[0]}:\\", "/Verify", f"/ScratchDir:{scratch}"],
+                   on_line, check_cancel=progress.check, log=progress.log)
+
+    def wtg_boot(self, dev: dict, win: str, boot: str, edition: dict, efi: bool, bios: bool, log) -> dict:
+        """bcdboot aus dem neuen Windows, sonst das von diesem PC."""
+        firmware = "ALL" if efi and bios else "UEFI" if efi else "BIOS"
+        for tool in (os.path.join(win, "Windows", "System32", "bcdboot.exe"), win_exe("bcdboot.exe")):
+            try:
+                r = run([tool, os.path.join(win, "Windows"), "/s", boot[:2], "/f", firmware], check=False, log=log, timeout=600)
+            except (OSError, JobError) as e:
+                log(repr(e))
+                continue
+            if r.returncode == 0:
+                return {"efi": efi, "bios": bios}
+        raise JobError(T("Die Startdateien ließen sich nicht schreiben (bcdboot).", "Could not write the boot files (bcdboot)."))
+
+    def wtg_finish(self, dev: dict, scheme: str, log):
+        if scheme == "gpt":
+            try:
+                self._diskpart([f"select disk {int(dev['index'])}", "select partition 1",
+                                "set id=c12a7328-f81f-11d2-ba4b-00a0c93ec93b override noerr"], log)
+            except JobError as e:
+                log(str(e))
 
     def extract_bootmgfw(self, wim: str, out_file: str, log) -> bool:
         """Windows 7 als Ziel: UEFI-Loader aus boot.wim holen – über DISM (neue und alte Syntax)."""

@@ -1,5 +1,5 @@
 """Flashy – bootfähige USB-Laufwerke für Linux und Windows. Von KindDE.de."""
-__version__ = "2.4.0"
+__version__ = "2.5.0"
 
 APP_NAME = "Flashy"
 AUTHOR = "KindDE.de"

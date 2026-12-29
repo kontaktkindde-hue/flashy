@@ -15,6 +15,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import uuid
 import xml.dom.minidom
 import zipfile
 
@@ -24,10 +25,10 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 APP = os.path.join(ROOT, "usr", "lib", "flashy")
 sys.path.insert(0, APP)
 
-from flashy import (api, bootcfg, bootmsg, cli, diskimage, fat32, isoinfo, job, multi, platform_linux, pro, rawio,
-                    report, secureboot)
+from flashy import (api, bootcfg, bootmsg, cli, diskimage, fat32, hive, isoinfo, job, multi, platform_linux, pro, rawio,
+                    report, secureboot, wtg)
 from flashy.i18n import set_lang
-from flashy.util import JobError, MiB, Progress
+from flashy.util import Cancelled, JobError, MiB, Progress, stream
 
 GiB = 1024 * MiB
 
@@ -805,3 +806,271 @@ def test_webview2_download_is_refused_without_connection_or_signature(monkeypatc
     monkeypatch.setattr(webview2.urllib.request, "urlopen", lambda *a, **k: io.BytesIO(b"MZ"))
     monkeypatch.setattr(webview2, "signed_by_microsoft", lambda p: False)
     assert webview2.install() == "Signatur ungültig" and not ran
+
+
+def test_hive_roundtrip(tmp_path):
+    many = {f"Key{i:03}": {"values": {"Zahl": (hive.REG_DWORD, struct.pack("<I", i)), "Text": (hive.REG_SZ, b"x\0" * i)}}
+            for i in range(200)}
+    path = tmp_path / "hive"
+    path.write_bytes(hive.build({"keys": {"Viele": {"keys": many}, "Leer": {}}}))
+    data = path.read_bytes()
+    assert len(data) % 4096 == 0
+    read = lambda off, n: data[off:off + n]
+    assert hive.find_value(read, ["viele", "KEY150"], "zahl")[3] == 150
+    assert hive.set_dword(str(path), ["Viele", "Key007"], "Zahl", 99) == 7
+    new = path.read_bytes()
+    assert sum(a != b for a, b in zip(data, new)) == 1
+    with pytest.raises(KeyError):
+        hive.find_value(read, ["Viele", "Fehlt"], "Zahl")
+    with pytest.raises(hive.HiveError):
+        hive.set_dword(str(path), ["Viele", "Key007"], "Text", 1)
+    if shutil.which("hivexregedit"):
+        out = subprocess.run(["hivexregedit", "--export", str(path), "\\Viele"], capture_output=True, text=True, check=True).stdout
+        assert out.count("[\\Viele\\Key") == 200 and '"Zahl"=dword:000000c7' in out
+
+
+def fake_disk(tmp_path, scheme):
+    path = blank(tmp_path / f"disk-{scheme}", 64 * MiB)
+    layout = [{"fs": "fat32", "name": "BOOT", "size": 16 * MiB, "esp": True}, {"fs": "ntfs", "name": "Windows"}]
+    subprocess.run(["sfdisk", "-q", path], input=platform_linux.sfdisk_script(64 * MiB, scheme, layout, scheme == "mbr").encode(),
+                   check=True, capture_output=True)
+    with open(path, "rb") as f:
+        data = f.read(MiB)
+    return data, json.loads(subprocess.run(["sfdisk", "-J", path], check=True, capture_output=True).stdout)["partitiontable"]
+
+
+@need("sfdisk")
+@pytest.mark.parametrize("scheme", ["mbr", "gpt"])
+def test_bcd_points_to_partitions(tmp_path, scheme):
+    data, table = fake_disk(tmp_path, scheme)
+    disk = wtg.read_disk(lambda off, n: data[off:off + n])
+    store = wtg.bcd(disk, "Windows 11 Pro", "de-DE", scheme == "gpt", "11111111-1111-1111-1111-111111111111")
+
+    def element(obj, name):
+        pos, kind, size, ref = hive.find_value(lambda o, n: store[o:o + n], ["Objects", obj, "Elements", name], "Element")
+        size &= 0x7FFFFFFF
+        return store[pos:pos + 4][:size] if size <= 4 else store[4096 + ref + 4:4096 + ref + 4 + size]
+
+    for obj, part in ((wtg.BOOTMGR, 0), ("{11111111-1111-1111-1111-111111111111}", 1)):
+        dev = element(obj, "11000001")
+        assert len(dev) == 88 and struct.unpack_from("<III", dev, 16) == (6, 0, 0x48)
+        if scheme == "mbr":
+            assert struct.unpack_from("<Q", dev, 32)[0] == table["partitions"][part]["start"] * 512
+            assert struct.unpack_from("<II", dev, 52) == (1, int(table["id"], 16))
+        else:
+            assert uuid.UUID(bytes_le=dev[32:48]) == uuid.UUID(table["partitions"][part]["uuid"])
+            assert dev[52:56] == bytes(4) and uuid.UUID(bytes_le=dev[56:72]) == uuid.UUID(table["id"])
+    loader = element("{11111111-1111-1111-1111-111111111111}", "12000002").decode("utf-16-le")
+    assert loader == "\\Windows\\system32\\winload." + ("efi\0" if scheme == "gpt" else "exe\0")
+    if scheme == "gpt":
+        assert table["partitions"][0]["type"] == platform_linux.GPT_ESP
+
+
+def wim_with(xml):
+    raw = xml.encode("utf-16")
+    head = bytearray(208)
+    head[:8] = b"MSWIM\0\0\0"
+    struct.pack_into("<QQQ", head, 72, len(raw), 208, len(raw))
+    return bytes(head) + raw
+
+
+EDITION = ('<IMAGE INDEX="{i}"><TOTALBYTES>20000000000</TOTALBYTES><HARDLINKBYTES>5000000000</HARDLINKBYTES><WINDOWS><ARCH>9</ARCH>'
+           '<INSTALLATIONTYPE>{t}</INSTALLATIONTYPE><LANGUAGES><DEFAULT>de-DE</DEFAULT></LANGUAGES><VERSION><BUILD>{b}</BUILD></VERSION>'
+           '</WINDOWS><NAME>{n}</NAME></IMAGE>')
+
+
+def test_editions_from_wim():
+    data = wim_with("<WIM>" + EDITION.format(i=1, t="Client", b=26100, n="Windows 11 Home")
+                    + EDITION.format(i=2, t="WindowsPE", b=26100, n="Setup") + "<IMAGE/></WIM>")
+    found = wtg.parse_wim(lambda off, n: data[off:off + n])
+    assert [(e["index"], e["name"], e["size"], e["arch"], e["lang"]) for e in found] == \
+        [(1, "Windows 11 Home", 15000000000, "x64", "de-DE")]
+    assert wtg.parse_wim(lambda off, n: b"kaputt") == []
+    assert wtg.parse_wim(lambda off, n: wim_with("<WIM>")[off:off + n]) == []
+
+
+def test_extents_reader(tmp_path):
+    (tmp_path / "f").write_bytes(DATA)
+    with open(tmp_path / "f", "rb") as f:
+        r = wtg._Extents(f, [(100, 50, None), (None, 20), (0, 7, b"inline!"), (1000, 500)], 577)
+        whole = DATA[100:150] + bytes(20) + b"inline!" + DATA[1000:1500]
+        for off, n in ((0, 577), (45, 30), (69, 9), (300, 1000)):
+            assert r.read(off, n) == whole[off:off + n]
+
+
+def test_unattend_for_wtg():
+    xml_text = bootcfg.autounattend({"wtg": True, "bypass_hw": True, "local_user": "Rayan"}, None)
+    xml.dom.minidom.parseString(xml_text)
+    assert "HibernateEnabled" in xml_text and "UninstallWindowsRE" in xml_text and "<Name>Rayan</Name>" in xml_text
+    assert "LabConfig" not in xml_text and "windowsPE" not in xml_text
+    assert "HibernateEnabled" not in bootcfg.autounattend({"bypass_hw": True}, None)
+
+
+@pytest.fixture
+def small_windows(tmp_path):
+    """Kleines Abbild mit dem Aufbau einer Windows-Installation, mit festen Links wie im Original."""
+    src = tmp_path / "winsrc"
+    for rel, data in {"Windows/Boot/EFI/bootmgfw.efi": b"efi", "Windows/Boot/EFI/de-DE/bootmgfw.efi.mui": b"mui",
+                      "Windows/Boot/PCAT/bootmgr": b"bios", "Windows/Boot/PCAT/bootnxt": b"nxt",
+                      "Windows/Boot/Fonts/segoe.ttf": b"font", "Windows/System32/winload.exe": b"exe",
+                      "Windows/System32/gross.dll": DATA, "Windows/leer.txt": b"", "Windows/Ümlaut é.txt": b"text",
+                      "Windows/System32/config/SYSTEM": hive.build({"keys": {
+                          "Select": {"values": {"Current": (hive.REG_DWORD, b"\1\0\0\0")}},
+                          "ControlSet001": {"keys": {"Services": {"keys": {"partmgr": {"keys": {"Parameters": {
+                              "values": {"SanPolicy": (hive.REG_DWORD, b"\1\0\0\0")}}}}}}}}}})}.items():
+        p = src / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(data)
+    os.link(src / "Windows/System32/gross.dll", src / "Windows/kopie.dll")
+    wim = tmp_path / "iso" / "sources" / "install.wim"
+    wim.parent.mkdir(parents=True)
+    subprocess.run(["wimlib-imagex", "capture", str(src), str(wim), "Test"], check=True, capture_output=True)
+    return wim
+
+
+class WtgPlatform(FakePlatform):
+    """Entpackt in einen Ordner statt in ein NTFS-Laufwerk."""
+
+    def __init__(self, dev, tmp):
+        self.dev, self.tmp = dev, tmp
+        self.bios = []
+
+    def mount_iso(self, *a):
+        return str(self.tmp / "iso")
+
+    def unmount_iso(self, *a):
+        pass
+
+    def wtg_missing(self):
+        return None
+
+    def partition(self, dev, scheme, layout, bios, log):
+        script = platform_linux.sfdisk_script(dev["size"], scheme, [{**p, "size": 16 * MiB} if p.get("size") else p for p in layout], bios)
+        subprocess.run(["sfdisk", "-q", dev["path"]], input=script.encode(), check=True, capture_output=True)
+        for n in ("p1", "p2"):
+            (self.tmp / n).mkdir()
+        return [str(self.tmp / "p1"), str(self.tmp / "p2")]
+
+    def mount(self, part, log, readonly=False):
+        return part
+
+    def install_bios_windows(self, *a):
+        self.bios.append(a)
+        return True
+
+
+def wtg_job(tmp_path, progress, monkeypatch, **kw):
+    path = blank(tmp_path / "stick", 64 * MiB)
+    dev = {"id": path, "path": path, "raw": path, "size": 64 * MiB, "name": "Test", "model": "", "serial": ""}
+    ed = {"index": 1, "name": "Windows 11 Pro", "size": 1, "build": 26100, "arch": "x64", "lang": "de-DE"}
+    monkeypatch.setattr(wtg, "BOOT_SIZE", 16 * MiB)
+    monkeypatch.setattr(wtg, "RESERVE", 16 * MiB)
+    o = {"action": "flash", "device": dev, "image": "x.iso", "boot": "image", "write_mode": "wtg", "edition": 1, "scheme": "mbr",
+         "target": "both", "label": "Windows", "win": {"local_user": "Test"}, "locale": {"locale": "de-DE"},
+         "image_info": {"editions": [ed], "install_wim": {"path": "/sources/install.wim", "size": 1}}, **kw}
+    return job.Job(o, progress, WtgPlatform(dev, tmp_path))
+
+
+@need("sfdisk")
+@need("wimlib-imagex")
+@pytest.mark.parametrize("scheme", ["mbr", "gpt"])
+def test_wtg_job(tmp_path, small_windows, progress, monkeypatch, scheme):
+    j = wtg_job(tmp_path, progress, monkeypatch, scheme=scheme)
+    s = j.run()
+    assert s["verified"] and s["offline_disks"] and s["uefi_boot"] and s["mode"] == "wtg"
+    boot, win = tmp_path / "p1", tmp_path / "p2"
+    assert (boot / "EFI/Boot/bootx64.efi").read_bytes() == b"efi"
+    assert (boot / "EFI/Microsoft/Boot/BCD").read_bytes()[:4] == b"regf"
+    assert (boot / "EFI/Microsoft/Boot/Fonts/segoe.ttf").exists()
+    assert (win / "Windows/kopie.dll").read_bytes() == DATA
+    assert "<Name>Test</Name>" in (win / "Windows/Panther/unattend.xml").read_text()
+    system = (win / "Windows/System32/config/SYSTEM").read_bytes()
+    assert hive.find_value(lambda o, n: system[o:o + n], ["ControlSet001", "Services", "partmgr", "Parameters"], "SanPolicy")[3] == 4
+    assert (boot / "bootmgr").exists() == (boot / "Boot/BCD").exists() == s["bios_boot"] == bool(j.plat.bios) == (scheme == "mbr")
+    assert {"Windows wird entpackt", "Kopierte Dateien werden überprüft"} <= {e.get("step") for e in progress.events}
+
+
+@need("sfdisk")
+@need("wimlib-imagex")
+def test_wtg_finds_wrong_file(tmp_path, small_windows, progress, monkeypatch):
+    j = wtg_job(tmp_path, progress, monkeypatch)
+    real = j.plat.apply_image
+
+    def damage(*a):
+        real(*a)
+        with open(tmp_path / "p2/Windows/System32/gross.dll", "r+b") as f:
+            f.seek(5 * MiB)
+            f.write(b"kaputt")
+
+    j.plat.apply_image = damage
+    with pytest.raises(JobError, match="gross.dll|kopie.dll"):
+        j.run()
+
+
+@need("sfdisk")
+@need("wimlib-imagex")
+def test_wtg_cancel_and_limits(tmp_path, small_windows, progress, monkeypatch):
+    with pytest.raises(JobError, match="mindestens"):
+        j = wtg_job(tmp_path, progress, monkeypatch)
+        monkeypatch.setattr(wtg, "RESERVE", 6 * GiB)
+        j.run()
+    with pytest.raises(JobError, match="Edition"):
+        wtg_job(tmp_path, progress, monkeypatch, edition=7).run()
+    assert not (tmp_path / "p1").exists()
+    j = wtg_job(tmp_path, progress, monkeypatch)
+    progress.cancel_check = lambda: progress.step == "Ordner und Dateien werden angelegt"
+    with pytest.raises(Cancelled):
+        j.run()
+
+
+def test_stream_reports_errors():
+    lines = []
+    stream(["sh", "-c", "printf 'a\\rb\\nc'"], lambda x: lines.append(x) or True)
+    assert lines == ["a", "b", "c"]
+    with pytest.raises(JobError, match="kaputt"):
+        stream(["sh", "-c", "echo kaputt; exit 3"], lambda x: False)
+
+
+def test_cli_picks_edition():
+    info = {"editions": [{"index": 1, "name": "Windows 11 Home"}, {"index": 6, "name": "Windows 11 Pro"}]}
+    assert [cli._edition(info, w)["index"] for w in ("", "1", "windows 11 home")] == [6, 1, 1]
+    assert cli._edition(info, "9") is None
+
+
+def test_cli_to_go_can_reach_internal_disks(monkeypatch):
+    info = {"name": "win.iso", "path": "/win.iso", "label": "", "recommended_mode": "iso", "persistence": None,
+            "editions": [{"index": 1, "name": "Windows 11 Pro"}]}
+    dev = {"path": "/dev/sdx", "name": "Stick", "size": 64 * GiB}
+    seen = []
+    monkeypatch.setattr(cli, "_analyze", lambda p: (info, 0))
+    monkeypatch.setattr(cli, "_target", lambda a, repair=False: (dev, 0))
+    monkeypatch.setattr(cli, "_run", lambda opts: seen.append(opts) or 0)
+    for extra in ([], ["--internal-disks"]):
+        assert cli.main(["write", "/win.iso", "/dev/sdx", "--to-go", "1", "--yes", *extra]) == 0
+    assert [o["write_mode"] for o in seen] == ["wtg", "wtg"]
+    assert [o["win"]["offline_disks"] for o in seen] == [True, False]
+
+
+@pytest.mark.parametrize("scheme", ["mbr", "gpt"])
+def test_partition_on_windows_waits_for_slow_volumes(monkeypatch, scheme):
+    from flashy import platform_windows as pw
+    calls, slow = [], [2]
+
+    def diskpart(self, lines, log):
+        calls.append(lines)
+        if lines[-1].startswith("assign") and slow[0]:
+            slow[0] -= 1
+            raise JobError("no volume")
+        if lines[-1] == "delete partition override":
+            raise JobError("no partition")
+
+    monkeypatch.setattr(pw.WindowsPlatform, "_diskpart", diskpart)
+    monkeypatch.setattr(pw.WindowsPlatform, "reread", lambda self, dev, log: None)
+    monkeypatch.setattr(pw.time, "sleep", lambda s: None)
+    layout = [{"fs": "fat32", "size": 512 * MiB, "esp": True}, {"fs": "ntfs"}]
+    parts = pw.WindowsPlatform().partition({"index": 3}, scheme, layout, True, lambda m: None)
+    assert parts == ["Z:", "Y:"]
+    assigned = [c for c in calls if c[-1].startswith("assign")]
+    assert [c[1] for c in assigned] == ["select partition 1"] * 3 + ["select partition 2"]
+    assert ("active" in assigned[0]) == (scheme == "mbr")
+    assert any("delete partition override" in c for c in calls) == (scheme == "gpt")

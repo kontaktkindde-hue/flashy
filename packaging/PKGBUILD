@@ -1,5 +1,5 @@
 pkgname=flashy
-pkgver=2.4.0
+pkgver=2.5.0
 pkgrel=1
 pkgdesc="Create bootable USB drives from Windows and Linux images"
 arch=(any)

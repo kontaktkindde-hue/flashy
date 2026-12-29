@@ -580,6 +580,7 @@ def analyze(path: str) -> dict:
         "persistence": None,
         "large_files": [],
         "install_wim": None,
+        "editions": [],
         "image_size": None,
         "file_count": 0,
         "recommended_mode": "dd",
@@ -766,6 +767,9 @@ def analyze(path: str) -> dict:
             info["notes"].append("Keine Bootinformationen gefunden – Medium ist evtl. nicht bootfähig.")
         info["revoked"] = _revoked(path, keys)
     _compat(info)
+    if info["install_wim"] and not info["incomplete"]:
+        from . import wtg
+        info["editions"] = wtg.editions(path)
     return info
 
 

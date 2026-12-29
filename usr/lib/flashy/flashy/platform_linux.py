@@ -6,11 +6,12 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import tempfile
 import time
 
 from .i18n import T
-from .util import JobError, MiB, host_file, install_hint, run, which
+from .util import JobError, MiB, RateMeter, host_cmd, host_file, install_hint, run, stream, which
 
 FS_PARTED = {"fat16": "fat16", "udf": "ntfs", "fat32": "fat32", "ntfs": "ntfs", "exfat": "ntfs", "ext2": "ext2", "ext3": "ext3", "ext4": "ext4"}
 
@@ -309,10 +310,8 @@ class LinuxPlatform:
                     run(["parted", "-s", path, "set", num, "lba", "off"], check=False)
                 if i == 0 and bios_active:
                     run(["parted", "-s", path, "set", num, "boot", "on"], log=log)
-                if part.get("esp_type"):
-                    run(["parted", "-s", path, "set", num, "esp", "on"], check=False, log=log)
             else:
-                if part.get("esp_type"):
+                if part.get("esp"):
                     run(["parted", "-s", path, "set", num, "esp", "on"], check=False, log=log)
                 elif part["fs"] in ("fat32", "ntfs", "exfat"):
                     run(["parted", "-s", path, "set", num, "msftdata", "on"], check=False, log=log)
@@ -455,6 +454,71 @@ class LinuxPlatform:
         else:
             run([tool, "split", src, os.path.join(dst_dir, "install.swm"), str(part_mb)], log=log)
 
+    def wtg_missing(self) -> str | None:
+        """Was für Windows To Go noch fehlt, sonst None."""
+        for tools, what in ((("wimlib-imagex",), "wim"), (("mkfs.ntfs", "mkntfs"), "ntfs")):
+            if not any(which(t) for t in tools):
+                return T("Für Windows To Go fehlt {t}. Installieren mit: {c}", "Windows To Go needs {t}. Install it with: {c}",
+                         t=tools[0], c=install_hint(what))
+        return None
+
+    def apply_image(self, wim: str, index: int, part: str, progress):
+        """Entpackt Windows direkt in das NTFS-Dateisystem, mit Rechten, Kurznamen und festen Links."""
+        steps = {"Creating files": T("Ordner und Dateien werden angelegt", "Creating folders and files"),
+                 "Extracting file data": T("Windows wird entpackt", "Extracting Windows"),
+                 "Applying metadata": T("Dateirechte werden gesetzt", "Setting file permissions")}
+        progress.set_step(steps["Creating files"], 0)
+        fd = os.open(part, os.O_RDONLY)
+        state = {"step": "Creating files", "sync": time.time(), "meter": None}
+
+        def on_line(line):
+            m = re.match(r"([A-Z][a-z]+ [a-z ]+?)(?: to files)?: (\d+)(?: (\w+))? of (\d+)(?: \w+)? \((\d+)%\)", line)
+            if not m or m[1] not in steps:
+                return False
+            if m[1] != state["step"]:
+                state["step"] = m[1]
+                progress.set_step(steps[m[1]], 0)
+            speed = eta = None
+            unit = {"MiB": MiB, "GiB": 1024 * MiB}.get(m[3])
+            if unit:
+                state["meter"] = state["meter"] or RateMeter(int(m[4]) * unit)
+                speed, eta = state["meter"].add(int(m[2]) * unit)
+            progress.update(int(m[5]), speed, eta)
+            if time.time() - state["sync"] > 2:
+                os.fsync(fd)
+                state["sync"] = time.time()
+            return True
+
+        try:
+            stream([which("wimlib-imagex"), "apply", wim, str(index), part], on_line, check_cancel=progress.check, log=progress.log)
+            progress.set_step(T("Daten werden auf das Laufwerk geschrieben (Sync)", "Flushing data to the drive (sync)"), 99)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        if which("blockdev"):
+            run(["blockdev", "--flushbufs", part], check=False)
+
+    def image_files(self, wim: str, index: int) -> list:
+        from . import wtg
+        with subprocess.Popen(host_cmd([which("wimlib-imagex"), "dir", wim, str(index), "--detailed"]),
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, encoding="utf-8", errors="surrogateescape") as p:
+            files = list(wtg.parse_listing(p.stdout))
+        if p.returncode or not files:
+            raise JobError(T("Die Dateiliste des Windows-Abbilds ist nicht lesbar.", "Cannot read the file list of the Windows image."))
+        return files
+
+    def wtg_boot(self, dev: dict, win: str, boot: str, edition: dict, efi: bool, bios: bool, log) -> dict:
+        from . import wtg
+        with open(dev["raw"], "rb") as f:
+            def read(off, n):
+                f.seek(off)
+                return f.read(n)
+            disk = wtg.read_disk(read)
+        return wtg.write_boot_files(win, boot, disk, edition, efi, bios, log)
+
+    def wtg_finish(self, dev: dict, scheme: str, log):
+        self.reread(dev, log)
+
     def extract_bootmgfw(self, wim: str, out_file: str, log) -> bool:
         """Windows 7: UEFI-Loader aus boot.wim holen (Index 1)."""
         tmp = tempfile.mkdtemp(prefix="flashy-efi-")
@@ -490,7 +554,7 @@ class LinuxPlatform:
             f.write(
                 "# Flashy – startet den Windows Boot Manager im BIOS-Modus\n"
                 "insmod part_msdos\ninsmod fat\ninsmod ntfs\ninsmod exfat\ninsmod ntldr\n"
-                "set timeout=0\nsearch --no-floppy --file --set=root /bootmgr\n"
+                "set timeout=0\nif [ ! -f /bootmgr ]; then search --no-floppy --file --set=root /bootmgr; fi\n"
                 "ntldr /bootmgr\nboot\n"
             )
         return True
@@ -607,6 +671,7 @@ def _is_internal_emmc(base: str) -> bool:
 
 MBR_TYPES = {"fat16": "e", "fat32": "c", "ntfs": "7", "exfat": "7", "udf": "7"}
 GPT_DATA = "EBD0A0A2-B9E5-4433-87C0-68B6B72699C7"
+GPT_ESP = "C12A7328-F81F-11D2-BA4B-00A0C93EC93B"
 GPT_LINUX = "0FC63DAF-8483-4772-8E79-3D69D8477DE4"
 
 
@@ -620,7 +685,7 @@ def sfdisk_script(total: int, scheme: str, layout: list[dict], bios_active: bool
         size = min(size, end - start)
         f = [f"start={start}MiB", f"size={size}MiB"]
         if scheme == "gpt":
-            f += [f"type={GPT_DATA if part['fs'] in MBR_TYPES else GPT_LINUX}", f'name="{part.get("name", "FLASHY")}"']
+            f += [f"type={GPT_ESP if part.get('esp') else GPT_DATA if part['fs'] in MBR_TYPES else GPT_LINUX}", f'name="{part.get("name", "FLASHY")}"']
         else:
             f.append(f"type={MBR_TYPES.get(part['fs'], '83')}")
             if i == 0 and bios_active:

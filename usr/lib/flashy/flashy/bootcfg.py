@@ -62,12 +62,13 @@ def autounattend(opts: dict, locale: dict | None) -> str | None:
     privacy = opts.get("no_privacy")
     regional = opts.get("regional") and locale
     no_bitlocker = opts.get("no_bitlocker")
-    if not any((bypass, no_online, user, privacy, regional, no_bitlocker)):
+    wtg = opts.get("wtg")
+    if not any((bypass, no_online, user, privacy, regional, no_bitlocker, wtg)):
         return None
 
     passes = {"windowsPE": [], "specialize": [], "oobeSystem": []}
     for arch in ("amd64", "arm64", "x86"):
-        if bypass:
+        if bypass and not wtg:
             keys = ["BypassTPMCheck", "BypassSecureBootCheck", "BypassRAMCheck", "BypassStorageCheck",
                     "BypassCPUCheck"]
             cmds = [f"reg add HKLM\\SYSTEM\\Setup\\LabConfig /v {k} /t REG_DWORD /d 1 /f" for k in keys]
@@ -88,6 +89,12 @@ def autounattend(opts: dict, locale: dict | None) -> str | None:
         if no_bitlocker:
             spec_cmds.append("reg add HKLM\\SYSTEM\\CurrentControlSet\\Control\\BitLocker "
                              "/v PreventDeviceEncryption /t REG_DWORD /d 1 /f")
+        if wtg:
+            spec_cmds += ["reg add HKLM\\SYSTEM\\CurrentControlSet\\Control\\Power /v HibernateEnabled /t REG_DWORD /d 0 /f",
+                          "reg add \"HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Power\" "
+                          "/v HiberbootEnabled /t REG_DWORD /d 0 /f"]
+            passes["oobeSystem"].append(_components(arch, (
+                "Microsoft-Windows-WinRE-RecoveryAgent", "      <UninstallWindowsRE>true</UninstallWindowsRE>\n")))
         if spec_cmds:
             body = "      <RunSynchronous>\n" + _run_sync(spec_cmds) + "      </RunSynchronous>\n"
             passes["specialize"].append(_components(arch, ("Microsoft-Windows-Deployment", body)))

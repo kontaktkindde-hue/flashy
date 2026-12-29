@@ -1,5 +1,17 @@
 # Änderungen
 
+## 2.5.0 – 29.12.2026
+
+**Neu**
+- Windows To Go: Flashy entpackt Windows 8 bis 11 direkt auf ein USB-Laufwerk. Es startet dort ohne Installation, mit eigenen Programmen und Dateien.
+- Die Edition (Home, Pro …) ist wählbar, im Fenster und im Terminal mit `--to-go`.
+- Die internen Festplatten des PCs bleiben unter Windows To Go ausgeschaltet. Das lässt sich abwählen.
+- `flashy info` zeigt die Editionen eines Windows-Abbilds.
+
+**Behoben**
+- Windows: Auf kleinen Bildschirmen lag der Start-Knopf hinter der Taskleiste.
+- Windows: Das Schreiben mit GPT konnte abbrechen, weil Windows die neue Partition zu spät meldete.
+
 ## 2.4.0 – 28.12.2026
 
 **Neu**

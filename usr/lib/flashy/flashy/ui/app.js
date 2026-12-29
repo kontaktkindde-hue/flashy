@@ -133,6 +133,10 @@ function layoutNow(d) {
 }
 function layoutThen(d) {
   const i = S.info, need = i ? i.image_size || i.file_size : 0, fs = FS_NAMES[$("fs").value] || "";
+  if (writeMode() === "wtg") {
+    const e = edition(), boot = 512 * MiB, room = d.size - boot - e.size;
+    return room < 0 ? null : [[boot, t("map_boot"), C_KEEP], [e.size, `${e.name} ${fmtSize(e.size)}`, C_NEW], [room, t("map_room", { n: fmtSize(room) }), C_FREE]];
+  }
   if (S.fmtOnly) return [[d.size, `${fs} ${fmtSize(d.size)}`, C_NEW]];
   if (!i || need > d.size) return null;
   const keep = +$("persist").value * GiB, rest = d.size - need - keep;
@@ -239,15 +243,18 @@ function renderImage() {
   $("imgName").title = i ? i.path : "";
   const fmt = i && ({ vhd: "VHD", zip: "ZIP", xz: "XZ", gzip: "GZ", bzip2: "BZ2", zstd: "ZST" }[i.image_format] || "IMG");
   $("imgMeta").textContent = i ? [i.is_windows ? "Windows" : i.distro || (i.is_linux ? "Linux" : i.is_iso ? "ISO" : fmt), fmtSize(i.image_size || i.file_size),
-    writeMode() === "dd" ? t("m_dd") : t("m_iso")].join(" · ") : t("no_image_sub");
+    t({ dd: "m_dd", iso: "m_iso", wtg: "m_wtg" }[writeMode()])].join(" · ") : t("no_image_sub");
   $("btnHash").hidden = !i;
   $("btnHash").disabled = !i;
 }
+
+function edition() { const l = S.info?.editions || []; return l.find((e) => e.index === +$("edition").value) || l[0]; }
 
 function writeMode() {
   const i = S.info;
   if (!i || S.fmtOnly) return "iso";
   if (!i.is_iso) return "dd";
+  if (i.editions?.length && $("use").value === "wtg") return "wtg";
   if (i.is_windows || +$("persist").value > 0) return "iso";
   return S.set.linux_mode === "iso" ? "iso" : "dd";
 }
@@ -261,6 +268,12 @@ function problemsFor() {
     list.push({ code: "no_split", level: "error" });
   if (writeMode() === "iso" && ["ntfs", "exfat"].includes($("fs").value) && i.compat?.uefi && $("target").value !== "bios")
     list.push({ code: "ntfs_uefi", level: "warn" });
+  if (writeMode() === "wtg") {
+    if (S.plat?.wtg_missing) list.push({ code: "wtg_tools", level: "error", text: S.plat.wtg_missing });
+    else if (S.device && S.device.size < edition().need)
+      list.push({ code: "wtg_small", level: "error", text: t("p_wtg_small_d", { need: fmtSize(edition().need), have: fmtSize(S.device.size) }) });
+    else list.push({ code: "wtg_speed", level: "warn" });
+  }
   return list;
 }
 
@@ -278,7 +291,7 @@ function renderCheck() {
   const generic = probs.some((p) => p.code === "disk_generic");
   $("compat").innerHTML = generic ? `<li>${esc(t("verdict_disk"))}</li>` : items.map(([a, cls]) => `<li class="${cls}">${esc(a)}</li>`).join("");
   $("problems").innerHTML = probs.map((p) => `<li class="${p.level}"><strong>${esc(t("p_" + p.code))}</strong>
-      <p>${esc(t("p_" + p.code + "_d"))} <em>${esc(t("p_" + p.code + "_f"))}</em></p></li>`).join("");
+      <p>${esc(p.text || t("p_" + p.code + "_d"))} <em>${esc(t("p_" + p.code + "_f"))}</em></p></li>`).join("");
 }
 
 function renderOptions() {
@@ -289,6 +302,17 @@ function renderOptions() {
   const targets = scheme === "gpt" ? [["uefi", "UEFI"]]
     : image ? [["both", t("t_all")], ["bios", "BIOS"], ["uefi", "UEFI"]] : [["both", t("t_all")]];
   targets.forEach(([v, x]) => tgt.appendChild(opt(v, x, v === prevT)));
+
+  const eds = (image && i?.editions) || [], use = $("use"), prevUse = use.value || "install";
+  $("useRow").hidden = !eds.length;
+  use.innerHTML = "";
+  [["install", t("use_install")], ["wtg", t("use_wtg")]].forEach(([v, x]) => use.appendChild(opt(v, x, v === prevUse)));
+  const wtg = eds.length > 0 && use.value === "wtg", ed = $("edition"), prevEd = +ed.value;
+  $("editionFld").hidden = !wtg; $("useFld").classList.toggle("span", !wtg);
+  ed.innerHTML = "";
+  const first = eds.find((e) => e.index === prevEd) || eds.find((e) => / Pro$/.test(e.name)) || eds[0];
+  eds.forEach((e) => ed.appendChild(opt(String(e.index), e.name, e === first)));
+  $("fsFld").hidden = $("clusterFld").hidden = wtg;
 
   const persistOk = image && !!i?.persistence && !!plat.persistence && !!S.device;
   $("persistRow").hidden = !persistOk;
@@ -314,10 +338,11 @@ function renderOptions() {
   cl.innerHTML = ""; cl.dataset.fs = fs;
   (CLUSTERS[fs] || []).forEach((c) => cl.appendChild(opt(String(c), fmtCluster(c) + (c === def ? ` (${t("std")})` : ""), prevCl ? String(c) === prevCl : c === def)));
 
-  if (!S.labelTouched) $("label").value = image ? (i?.label || "") : (S.device?.labels?.[0] || "USB");
+  if (!S.labelTouched) $("label").value = wtg ? "Windows" : image ? (i?.label || "") : (S.device?.labels?.[0] || "USB");
 
   const dd = image && !!i && writeMode() === "dd";
   for (const id of ["layoutOpts", "tickQuick", "tickExt"]) $(id).hidden = dd;
+  if (wtg) $("tickExt").hidden = true;
   $("ddNote").hidden = !dd;
   $("targetFld").hidden = !image; $("schemeFld").classList.toggle("span", !image);
   $("passWrap").hidden = !$("optBad").checked;
@@ -344,6 +369,9 @@ async function startFlash(drives) {
   if (!fmt) {
     mode = writeMode();
     if (i.is_windows && !i.xp) {
+      const wtg = mode === "wtg";
+      $("wBypassRow").hidden = wtg; $("wDisksRow").hidden = !wtg;
+      $("winLead").textContent = t(wtg ? "wtg_lead" : "win_lead");
       const r = await showDlg("dlgWin");
       if (r !== "ok" && r !== "plain") return;
       if (r === "ok") {
@@ -351,6 +379,7 @@ async function startFlash(drives) {
           bypass_hw: $("wBypass").checked, bypass_online: $("wOnline").checked,
           local_user: $("wUserOn").checked ? $("wUser").value.trim() : "",
           regional: $("wRegional").checked, no_privacy: $("wPrivacy").checked, no_bitlocker: $("wBitlocker").checked,
+          offline_disks: $("wDisks").checked,
         };
         if ($("wUserOn").checked && !win.local_user) { await message(t("error"), t("w_need_user"), "error"); return; }
       }
@@ -365,16 +394,17 @@ async function startFlash(drives) {
       mode = document.querySelector("input[name=m]:checked")?.value || "dd";
     }
     const need = i.image_size || i.file_size;
-    if (!drives && (!i.compression || i.size_exact) && need > d.size) { await message(t("error"), t("too_small", { need: fmtSize(need), have: fmtSize(d.size) }), "error"); return; }
+    if (!drives && mode !== "wtg" && (!i.compression || i.size_exact) && need > d.size) { await message(t("error"), t("too_small", { need: fmtSize(need), have: fmtSize(d.size) }), "error"); return; }
   }
   if (!drives && !(await confirmErase(d, fmt ? t("go_format") : t("confirm_go")))) return;
 
-  const fs = $("fs").value;
+  const fs = mode === "wtg" ? "ntfs" : $("fs").value;
   const opts = {
     action: "flash", device: d, image: fmt ? null : i.path, boot: fmt ? "none" : "image", write_mode: mode,
     scheme: $("scheme").value, target: $("target").value, fs, cluster: +$("cluster").value || null,
     label: sanitizeLabel($("label").value, fs) || (fmt ? "USB" : "FLASHY"),
-    quick: $("optQuick").checked, ext_label: $("optExt").checked, verify: $("optVerify").checked,
+    edition: mode === "wtg" ? edition().index : null,
+    quick: $("optQuick").checked, ext_label: $("optExt").checked && mode !== "wtg", verify: $("optVerify").checked,
     badblocks: $("optBad").checked, bb_passes: +$("optPasses").value,
     persistence_mb: (+$("persist").value || 0) * 1024, win, eject: !!S.set.eject,
   };
@@ -652,7 +682,7 @@ function bind() {
   const bkChanged = () => { $("bkPath").value = ""; $("bkGo").disabled = true; $("bkFmtRow").hidden = backupExt() === "iso"; };
   $("bkDevice").addEventListener("change", bkChanged);
   $("bkFmt").addEventListener("change", bkChanged);
-  for (const id of ["scheme", "target", "fs", "cluster", "optBad", "optQuick", "optExt"]) $(id).addEventListener("change", renderAll);
+  for (const id of ["use", "edition", "scheme", "target", "fs", "cluster", "optBad", "optQuick", "optExt"]) $(id).addEventListener("change", renderAll);
   $("persist").addEventListener("input", renderAll);
   $("label").addEventListener("input", () => { S.labelTouched = true; renderAll(); });
   $("label").addEventListener("blur", () => { if ($("label").value) $("label").value = sanitizeLabel($("label").value, $("fs").value); });
