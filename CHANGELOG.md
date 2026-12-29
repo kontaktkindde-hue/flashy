@@ -1,5 +1,18 @@
 # Änderungen
 
+## 2.5.1 – 29.12.2026
+
+**Behoben**
+- Linux: Nach der Installation mit der .run-Datei ließ sich Flashy auf manchen Systemen nicht starten („Keine Berechtigung“), zum Beispiel unter Fedora. Eine erneute Installation mit 2.5.1 repariert auch die Ordnerrechte.
+- Linux: Das Setup meldete „Fertig“, obwohl Pakete fehlten. Jetzt nennt es die fehlenden Pakete.
+- Linux: Ein abgebrochenes Update lässt die alte Version stehen.
+
+**Sicherheit**
+- Linux: Das Setup führte mit Root-Rechten Dateien aus einem Ordner aus, den der angemeldete Benutzer ändern konnte. Jetzt prüft und entpackt Root das Archiv selbst in einem eigenen Ordner.
+- `install.sh` überschreibt kein Flashy mehr, das als Paket installiert ist, und lehnt ungeeignete Werte für `PREFIX` ab.
+
+Danke für die gründliche Prüfung der Installation und den Fehlerbericht aus der Community.
+
 ## 2.5.0 – 29.12.2026
 
 **Neu**

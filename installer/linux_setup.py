@@ -15,7 +15,21 @@ sys.dont_write_bytecode = True
 from flashy import AUTHOR, DEVELOPER, DONATE_URL, __version__, terms
 from flashy.i18n import T, get_lang, set_lang
 
-ROOT_STEP = os.path.join(HERE, "root-step.sh")
+INCOMPLETE = 10
+ROOT_SCRIPT = """set -eu
+umask 022
+dir=$(mktemp -d /tmp/flashy-root.XXXXXX)
+trap 'rm -rf "$dir"' EXIT
+cp -- "$1" "$dir/data"
+if [ "$(sha256sum < "$dir/data" | cut -d' ' -f1)" != "$2" ]; then
+  echo "Die Setup-Dateien wurden verändert / The setup files were modified." >&2
+  exit 1
+fi
+shift 2
+mkdir "$dir/flashy"
+tar -xzf "$dir/data" -C "$dir/flashy"
+sh "$dir/flashy/root-step.sh" "$@"
+"""
 
 CSS = b"""
 window { background: #1b1d1f; color: #ececec; }
@@ -46,12 +60,19 @@ def remember_terms():
     api._save_settings({**api._load_settings(), "terms": terms.VERSION})
 
 
-def root_command() -> list[str]:
+def option(name: str) -> str:
+    args = sys.argv[1:]
+    return args[args.index(name) + 1] if name in args[:-1] else ""
+
+
+def root_command(prefer_sudo: bool = False) -> list[str]:
+    """Root prüft und entpackt das Archiv selbst, in einen Ordner, den nur Root beschreiben kann."""
+    step = ["/bin/sh", "-c", ROOT_SCRIPT, "flashy-setup", option("--data"), option("--sum")]
     if os.geteuid() == 0:
-        return ["sh", ROOT_STEP]
-    if shutil.which("pkexec"):
-        return ["pkexec", "/bin/sh", ROOT_STEP]
-    return ["sudo", "sh", ROOT_STEP]
+        return step
+    if shutil.which("pkexec") and not (prefer_sudo and shutil.which("sudo")):
+        return ["pkexec", *step]
+    return ["sudo", *step]
 
 
 def explain(code: int, output: list[str]) -> str:
@@ -59,6 +80,11 @@ def explain(code: int, output: list[str]) -> str:
         return T("Ohne die Passwortabfrage kann Flashy nicht installiert werden.", "Flashy cannot be installed without the password prompt.")
     last = "\n".join(line for line in output if line.strip())[-600:]
     return T("Die Installation hat nicht geklappt:\n{o}", "The installation did not work:\n{o}", o=last)
+
+
+def missing_packages(output: list[str]) -> str:
+    found = [line.rsplit(":", 1)[1].strip() for line in output if line.startswith("Flashy ist installiert, aber") and ":" in line]
+    return found[-1] if found else "?"
 
 
 def launch():
@@ -77,8 +103,9 @@ def terminal() -> int:
     if answer not in ("j", "ja", "y", "yes"):
         print(T("Abgebrochen, es wurde nichts installiert.", "Cancelled, nothing was installed."))
         return 1
-    cmd = ["sh", ROOT_STEP] if os.geteuid() == 0 else (["sudo", "sh", ROOT_STEP] if shutil.which("sudo") else root_command())
-    code = subprocess.run(cmd).returncode
+    code = subprocess.run(root_command(prefer_sudo=True)).returncode
+    if code == INCOMPLETE:
+        remember_terms()
     if code == 0:
         remember_terms()
         print(T("\nFertig. Flashy steht im Startmenü.", "\nDone. Flashy is in your application menu."))
@@ -143,8 +170,8 @@ def window():
         def page_terms(self, error=""):
             self.clear()
             self.body.pack_start(self.text(T("Nutzungsbedingungen", "Terms of use"), "title"), False, False, 0)
-            self.body.pack_start(self.text(T("Bitte lies sie, bevor Flashy entpackt wird.",
-                                             "Please read them before Flashy is unpacked."), "sub"), False, False, 0)
+            self.body.pack_start(self.text(T("Fehlende Programme kommen aus den Paketquellen deiner Distribution.",
+                                             "Missing programs come from the package sources of your distribution."), "sub"), False, False, 0)
             view = Gtk.TextView(editable=False, cursor_visible=False, wrap_mode=Gtk.WrapMode.WORD, left_margin=10,
                                 right_margin=10, top_margin=8, bottom_margin=8)
             view.get_buffer().set_text(terms.text(get_lang()))
@@ -199,7 +226,7 @@ def window():
 
         def finished(self, code, lines):
             self.busy = False
-            if code:
+            if code not in (0, INCOMPLETE):
                 return self.page_terms(explain(code, lines))
             remember_terms()
             self.clear()
@@ -207,6 +234,10 @@ def window():
             self.body.pack_start(self.text(T("Flashy ist installiert", "Flashy is installed"), "title"), False, False, 0)
             self.body.pack_start(self.text(T("Du findest es im Startmenü.", "You can find it in your application menu."), "sub"),
                                  False, False, 0)
+            if code == INCOMPLETE:
+                self.body.pack_start(self.text(T("Einige Pakete fehlen, deshalb gehen vielleicht nicht alle Funktionen:\n{o}",
+                                                 "Some packages are missing, so some features may not work:\n{o}",
+                                                 o=missing_packages(lines)), "err"), False, False, 0)
             start = Gtk.CheckButton(label=T("Flashy jetzt starten", "Start Flashy now"), active=True)
             self.body.pack_start(start, False, False, 8)
 

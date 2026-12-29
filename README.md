@@ -1,7 +1,7 @@
 # Flashy: bootable USB drives for Windows and Linux
 
 [![Tests](../../actions/workflows/tests.yml/badge.svg?branch=main)](../../actions/workflows/tests.yml)
-[![Latest release](https://img.shields.io/badge/Latest%20Release-v2.5.0-ffd60a)](../../releases/latest)
+[![Latest release](https://img.shields.io/badge/Latest%20Release-v2.5.1-ffd60a)](../../releases/latest)
 [![License: Flashy License](https://img.shields.io/badge/License-Free%20to%20use-007ec6)](LICENSE)
 ![Platform: Windows and Linux](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux-555)
 [![Support](https://img.shields.io/badge/Support-Buy%20Me%20a%20Coffee-ffd60a?logo=buymeacoffee&logoColor=white)](https://buymeacoffee.com/kindde.studio)
@@ -39,11 +39,11 @@ Built-in disks and the running system are never offered. USB hard drives only ap
 
 | System | File | |
 |---|---|---|
-| **Windows 10 and 11** | [Flashy-Setup-2.5.0.exe](../../releases/latest/download/Flashy-Setup-2.5.0.exe) | Setup with Start menu entry |
-| Windows, no installation | [Flashy-2.5.0-portable.exe](../../releases/latest/download/Flashy-2.5.0-portable.exe) | One file, start it directly |
-| **Linux, with a window** | [Flashy-Setup-2.5.0.run](../../releases/latest/download/Flashy-Setup-2.5.0.run) | Uses your package manager |
-| Ubuntu, Debian, Mint, Pop!_OS | [flashy_2.5.0_all.deb](../../releases/latest/download/flashy_2.5.0_all.deb) | Package |
-| Other distributions | [flashy-2.5.0.tar.gz](../../releases/latest/download/flashy-2.5.0.tar.gz) | Source with `install.sh` |
+| **Windows 10 and 11** | [Flashy-Setup-2.5.1.exe](../../releases/latest/download/Flashy-Setup-2.5.1.exe) | Setup with Start menu entry |
+| Windows, no installation | [Flashy-2.5.1-portable.exe](../../releases/latest/download/Flashy-2.5.1-portable.exe) | One file, start it directly |
+| **Linux, with a window** | [Flashy-Setup-2.5.1.run](../../releases/latest/download/Flashy-Setup-2.5.1.run) | Uses your package manager |
+| Ubuntu, Debian, Mint, Pop!_OS | [flashy_2.5.1_all.deb](../../releases/latest/download/flashy_2.5.1_all.deb) | Package |
+| Other distributions | [flashy-2.5.1.tar.gz](../../releases/latest/download/flashy-2.5.1.tar.gz) | Source with `install.sh` |
 
 All versions are under [Releases](../../releases). The checksums are in `SHA256SUMS`.
 
@@ -59,20 +59,20 @@ If the WebView2 Runtime is missing, as on a fresh Windows 10, the setup offers t
 ### Linux
 
 ```sh
-sh Flashy-Setup-2.5.0.run
+sh Flashy-Setup-2.5.1.run
 ```
 
 or with the package:
 
 ```sh
-sudo apt install ./flashy_2.5.0_all.deb
+sudo apt install ./flashy_2.5.1_all.deb
 ```
 
 or from the source archive:
 
 ```sh
-tar xf flashy-2.5.0.tar.gz
-cd flashy-2.5.0
+tar xf flashy-2.5.1.tar.gz
+cd flashy-2.5.1
 sudo ./install.sh
 ```
 

@@ -17,7 +17,7 @@ if ! command -v python3 >/dev/null 2>&1; then
   exit 1
 fi
 rc=0
-python3 "$tmp/flashy/linux_setup.py" "$@" || rc=$?
+python3 "$tmp/flashy/linux_setup.py" --data "$tmp/data" --sum "$sum" "$@" || rc=$?
 if [ "$rc" = 3 ]; then
   for t in x-terminal-emulator konsole gnome-terminal kgx xfce4-terminal xterm; do
     if command -v "$t" >/dev/null 2>&1; then
@@ -27,7 +27,7 @@ if [ "$rc" = 3 ]; then
         *) set -- -e ;;
       esac
       rc=0
-      "$t" "$@" python3 "$tmp/flashy/linux_setup.py" --text || rc=$?
+      "$t" "$@" python3 "$tmp/flashy/linux_setup.py" --data "$tmp/data" --sum "$sum" --text || rc=$?
       break
     fi
   done

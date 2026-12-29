@@ -767,6 +767,80 @@ def test_uninstall_only_deletes_its_own_files():
     assert "/s" not in cmd.lower() and cmd.count("del /f /q") == len(u.FILES)
 
 
+def install_sh(tmp_path, *args, umask=0o022, **env):
+    return subprocess.run(["sh", os.path.join(ROOT, "install.sh"), *args], capture_output=True, text=True, timeout=60,
+                          env={**os.environ, "DESTDIR": str(tmp_path / "root"), **env}, preexec_fn=lambda: os.umask(umask))
+
+
+@need("install")
+def test_install_is_readable_for_everyone_even_with_strict_umask(tmp_path):
+    assert install_sh(tmp_path, "--no-deps", umask=0o077).returncode == 0
+    base = tmp_path / "root"
+    for folder, dirs, files in os.walk(base):
+        assert os.stat(folder).st_mode & 0o777 == 0o755, folder
+        for f in files:
+            assert os.stat(os.path.join(folder, f)).st_mode & 0o444 == 0o444, f
+    lib = base / "usr/local/lib/flashy"
+    assert os.access(lib / "flashy-worker", os.X_OK) and os.access(base / "usr/local/bin/flashy", os.X_OK)
+    (lib / "alt.py").write_text("")
+    assert install_sh(tmp_path, "--no-deps").returncode == 0
+    assert not (lib / "alt.py").exists() and os.listdir(lib.parent) == ["flashy"]
+    assert install_sh(tmp_path, "--uninstall").returncode == 0
+    assert not lib.exists()
+
+
+@need("install")
+def test_failed_update_keeps_the_old_version(tmp_path):
+    assert install_sh(tmp_path, "--no-deps").returncode == 0
+    lib = tmp_path / "root/usr/local/lib/flashy"
+    (lib / "alt.py").write_text("")
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    (fake / "install").write_text("#!/bin/sh\nexit 1\n")
+    (fake / "install").chmod(0o755)
+    assert install_sh(tmp_path, "--no-deps", PATH=f"{fake}:{os.environ['PATH']}").returncode != 0
+    assert (lib / "alt.py").exists() and (lib / "flashy-worker").exists() and os.listdir(lib.parent) == ["flashy"]
+
+
+def test_install_rejects_unsuitable_prefix(tmp_path):
+    for bad in ("/opt/a b", "/opt/a#b", "/opt/a&b", "opt"):
+        r = install_sh(tmp_path, "--no-deps", PREFIX=bad)
+        assert r.returncode == 1 and "PREFIX" in r.stderr
+    assert not (tmp_path / "root").exists()
+
+
+def linux_setup(monkeypatch, *args):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("linux_setup", os.path.join(ROOT, "installer", "linux_setup.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    monkeypatch.setattr(sys, "argv", ["linux_setup.py", *args])
+    return mod
+
+
+@need("sha256sum")
+def test_root_step_only_runs_the_checked_archive(monkeypatch, tmp_path):
+    import tarfile
+    (tmp_path / "root-step.sh").write_text('echo "lief $*"\nexit 10\n')
+    data = tmp_path / "data"
+    with tarfile.open(data, "w:gz") as t:
+        t.add(tmp_path / "root-step.sh", "root-step.sh")
+    good = hashlib.sha256(data.read_bytes()).hexdigest()
+    mod = linux_setup(monkeypatch, "--data", str(data), "--sum", good)
+    monkeypatch.setattr(mod.os, "geteuid", lambda: 0)
+    (tmp_path / "root-step.sh").write_text("echo ausgetauscht\n")
+    r = subprocess.run([*mod.root_command(), "--uninstall"], capture_output=True, text=True)
+    assert r.returncode == mod.INCOMPLETE and r.stdout == "lief --uninstall\n"
+    data.write_bytes(data.read_bytes() + b"x")
+    r = subprocess.run(mod.root_command(), capture_output=True, text=True)
+    assert r.returncode == 1 and "verändert" in r.stderr and "lief" not in r.stdout
+    monkeypatch.setattr(mod.os, "geteuid", lambda: 1000)
+    monkeypatch.setattr(mod.shutil, "which", lambda n: f"/usr/bin/{n}")
+    assert mod.root_command()[0] == "pkexec" and mod.root_command(prefer_sudo=True)[0] == "sudo"
+    line = "Flashy ist installiert, aber diese Pakete fehlen / Flashy is installed, but these packages are missing: zstd wimlib"
+    assert mod.missing_packages(["x", line]) == "zstd wimlib"
+
+
 @need("dpkg-deb")
 def test_linux_setup_file_unpacks_and_rejects_damage(tmp_path):
     runs = [f for f in os.listdir(os.path.join(ROOT, "dist"))] if os.path.isdir(os.path.join(ROOT, "dist")) else []

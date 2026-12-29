@@ -1,5 +1,6 @@
 #!/bin/sh
 set -eu
+umask 022
 cd "$(dirname "$0")"
 export DEBIAN_FRONTEND=noninteractive
 deb=$(ls flashy_*_all.deb)
