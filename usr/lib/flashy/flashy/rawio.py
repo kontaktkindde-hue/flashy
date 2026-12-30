@@ -511,7 +511,13 @@ def bad_blocks(device_path: str, device_size: int, passes: int, progress, block=
             os.lseek(fd, 0, os.SEEK_SET)
             for i in range(nblocks):
                 progress.check()
-                b = io.read(block)
+                try:
+                    b = io.read(block)
+                except OSError as e:
+                    if e.errno != errno.EIO or len(bad) >= 16 or not os.path.exists(device_path):
+                        raise
+                    b = b""
+                    os.lseek(fd, (i + 1) * block, os.SEEK_SET)
                 if b[:8] != i.to_bytes(8, "little") or b[8:] != base[8:]:
                     bad.append(i * block)
                 ops += 1

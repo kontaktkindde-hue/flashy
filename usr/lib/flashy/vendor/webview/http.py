@@ -19,6 +19,7 @@ import random
 import socket
 import ssl
 import threading
+import time
 import uuid
 
 from socketserver import ThreadingMixIn
@@ -71,6 +72,18 @@ class ThreadedAdapter(bottle.ServerAdapter):
             self.host, self.port, handler, server_class=ThreadAdapter, **self.options
         )
         server.serve_forever()
+
+
+def _wait_until_ready(port: int, thread: threading.Thread, timeout: float = 15) -> bool:
+    """Flashy: Das Fenster darf die Seite erst laden, wenn der Server Verbindungen annimmt."""
+    end = time.monotonic() + timeout
+    while thread.is_alive() and time.monotonic() < end:
+        try:
+            socket.create_connection(('127.0.0.1', port), timeout=1).close()
+            return True
+        except OSError:
+            time.sleep(0.02)
+    return False
 
 
 class BottleServer:
@@ -145,6 +158,7 @@ class BottleServer:
             daemon=True,
         )
         server.thread.start()
+        _wait_until_ready(server.port, server.thread)
 
         server.running = True
         protocol = 'https' if keyfile and certfile else 'http'

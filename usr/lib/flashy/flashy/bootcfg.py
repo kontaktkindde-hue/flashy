@@ -109,7 +109,7 @@ def autounattend(opts: dict, locale: dict | None) -> str | None:
         if oobe:
             shell += f"      <OOBE>\n{oobe}      </OOBE>\n"
         if user:
-            u = escape(re.sub(r'[\\/\[\]:;|=,+*?<>"@]', "", user)[:20] or "Benutzer")
+            u = escape(re.sub(r'[\\/\[\]:;|=,+*?<>"@]', "", user)[:20].strip(" .") or "Benutzer")
             shell += ("      <UserAccounts>\n        <LocalAccounts>\n"
                       "          <LocalAccount wcm:action=\"add\">\n"
                       f"            <Name>{u}</Name>\n            <DisplayName>{u}</DisplayName>\n"
@@ -149,13 +149,13 @@ def _iter_cfgs(root):
 
 def _edit(path, fn):
     try:
-        with open(path, "r", encoding="utf-8", errors="surrogateescape") as f:
+        with open(path, "r", encoding="utf-8", errors="surrogateescape", newline="") as f:
             txt = f.read()
     except OSError:
         return False
     new = fn(txt)
     if new != txt:
-        with open(path, "w", encoding="utf-8", errors="surrogateescape") as f:
+        with open(path, "w", encoding="utf-8", errors="surrogateescape", newline="") as f:
             f.write(new)
         return True
     return False
@@ -165,14 +165,13 @@ def patch_labels(root: str, old: str, new: str, log) -> int:
     """Ersetzt das ISO-Label in Bootkonfigurationen, falls das neue Label abweicht."""
     if not old or old == new:
         return 0
-    pairs = [(old, new), (old.replace(" ", r"\x20"), new.replace(" ", r"\x20")),
-             (old.replace(" ", "\\040"), new.replace(" ", "\\040"))]
-    pat_prefix = r"((?:CD)?LABEL=|archisolabel=|--label\s+\"?|--label=|label=)"
+    pairs = {old: new, old.replace(" ", r"\x20"): new.replace(" ", r"\x20"),
+             old.replace(" ", "\\040"): new.replace(" ", "\\040")}
+    pat_prefix = r"((?:CD)?LABEL=|archisolabel=|(?:--label|\s-l)\s+[\"']?|--label=|label=)"
 
     def fix(txt):
-        for o, n in pairs:
-            txt = re.sub(pat_prefix + re.escape(o), lambda m, n=n: m.group(1) + n, txt)
-        return txt
+        names = "|".join(re.escape(o) for o in pairs)
+        return re.sub(pat_prefix + f"({names})(?![A-Za-z0-9_-])", lambda m: m.group(1) + pairs[m.group(2)], txt)
 
     changed = sum(1 for p in _iter_cfgs(root) if _edit(p, fix))
     if changed:
@@ -190,8 +189,13 @@ def add_persistence(root: str, kind: str, log) -> int:
     def fix(txt):
         out = []
         for line in txt.splitlines(keepends=True):
-            if marker in line and param not in line.split():
+            if param in line.split():
+                pass
+            elif marker in line:
                 line = line.replace(marker, f"{marker} {param}", 1)
+            elif kind == "casper":
+                line = re.sub(r"^(\s*linux(?:efi|16)?\s+\S*/casper/\S+|\s*append\b(?=.*/casper/))", rf"\1 {param}", line,
+                              count=1, flags=re.IGNORECASE)
             out.append(line)
         return "".join(out)
 
@@ -204,6 +208,6 @@ def write_extended_label(root: str, label: str, log):
     label = "".join(c for c in str(label) if c.isprintable() and c not in "[]=;")[:32]
     icon = os.path.join(os.path.dirname(os.path.abspath(__file__)), "res", "flashy.ico")
     shutil.copyfile(icon, os.path.join(root, "autorun.ico"))
-    with open(os.path.join(root, "autorun.inf"), "w", encoding="utf-16") as f:
+    with open(os.path.join(root, "autorun.inf"), "w", encoding="utf-16", newline="") as f:
         f.write(f"; Flashy\r\n[autorun]\r\nicon=autorun.ico\r\nlabel={label}\r\n")
     log(T("Erweitertes Label und Symbol geschrieben (autorun.inf).", "Extended label and icon written (autorun.inf)."))

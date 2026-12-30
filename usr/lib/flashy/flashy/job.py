@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 import signal
+import stat
 import tempfile
 import time
 import zipfile
@@ -16,7 +17,7 @@ import zlib
 from . import bootcfg, bootmsg, diskimage, isoinfo, rawio, wtg
 from .i18n import T, get_lang, set_lang
 from .util import (FAT32_MAX_FILE, IS_WINDOWS, MiB, Cancelled, Interrupted, JobError, Progress, RateMeter,
-                   device_gone_message, human_size)
+                   device_gone_message, human_size, lies_on_drive)
 
 LABEL_LIMITS = {"fat16": 11, "udf": 30, "fat32": 11, "exfat": 11, "ntfs": 32, "ext2": 16, "ext3": 16, "ext4": 16}
 
@@ -55,7 +56,7 @@ def sanitize_label(label: str, fs: str) -> str:
             label = label.encode("ascii", "replace").decode().replace("?", "_")
     elif fs == "ntfs":
         label = re.sub(r'[*?/\\|<>"]', "_", label)
-    return label[:LABEL_LIMITS.get(fs, 11)]
+    return label[:LABEL_LIMITS.get(fs, 11)].strip()
 
 
 class Job:
@@ -95,10 +96,15 @@ class Job:
                    n=dev["name"], s=human_size(dev["size"]), p=dev["path"]))
         if o.get("image"):
             self.log(T("Abbild: {p}", "Image: {p}", p=o["image"]))
+        self._precheck()
+        self.p.check()
         try:
             self.p.set_step(T("Laufwerk wird freigegeben", "Releasing drive"), 0)
             if not dev.get("optical"):
                 self.plat.release_device(dev, self.log)
+            self.p.check()
+            if o.get("action") != "backup" and o.get("boot") == "image":
+                self._image_readable()
 
             if o.get("action") == "backup":
                 self._backup()
@@ -122,6 +128,73 @@ class Job:
         finally:
             self._cleanup()
 
+    def _image_readable(self):
+        try:
+            with open(self.o["image"], "rb") as f:
+                empty = not f.read(1)
+        except OSError as e:
+            raise JobError(T("Das Abbild ist nicht lesbar ({e}). Der Stick wurde nicht verändert. Liegt es auf einem "
+                             "Netzlaufwerk, bitte zuerst auf diesen PC kopieren.",
+                             "The image cannot be read ({e}). The drive was not changed. If it is on a network share, "
+                             "please copy it to this PC first.", e=e.strerror or e)) from e
+        if empty:
+            raise JobError(T("Das Abbild ist leer. Der Stick wurde nicht verändert.",
+                             "The image is empty. The drive was not changed."))
+
+    def _precheck(self):
+        """Alles, woran der Auftrag scheitern würde, bevor auf dem Laufwerk etwas gelöscht wird."""
+        o, dev, info = self.o, self.dev, self.o.get("image_info") or {}
+        if o.get("action") == "backup":
+            return
+        image, mode = o.get("boot") == "image", o.get("write_mode")
+        if image:
+            self._image_readable()
+            if lies_on_drive(o["image"], dev):
+                raise JobError(T("Das Abbild liegt auf dem Stick, der beschrieben werden soll, und würde dabei gelöscht. "
+                                 "Bitte zuerst auf den PC kopieren.",
+                                 "The image is stored on the drive that is about to be written and would be erased. "
+                                 "Please copy it to the PC first."))
+            need = info.get("image_size") or info.get("file_size") or 0
+            if mode == "dd" and not info.get("compression"):
+                need = os.path.getsize(o["image"])
+            if mode != "wtg" and (not info.get("compression") or info.get("size_exact")) and need > dev["size"]:
+                raise JobError(T("Abbild ({a}) ist größer als das Laufwerk ({b}).", "Image ({a}) is larger than the drive ({b}).",
+                                 a=human_size(need), b=human_size(dev["size"])))
+            if mode == "dd":
+                return
+            if not info.get("is_iso"):
+                raise JobError(T("Dieses Abbild lässt sich nur 1:1 schreiben (DD-Modus).",
+                                 "This image can only be written 1:1 (DD mode)."))
+        wtg_mode = image and mode == "wtg"
+        if o.get("action") == "repair":
+            fs = "fat32" if dev["size"] <= 32 * 1024 ** 3 else "exfat"
+        else:
+            fs = "ntfs" if wtg_mode else o.get("fs", "fat32")
+            if fs not in self.plat.supports_fs:
+                raise JobError(T("Das Dateisystem {f} wird auf diesem Betriebssystem nicht unterstützt.",
+                                 "The file system {f} is not supported on this operating system.", f=fs.upper()))
+            if dev["size"] > MBR_MAX and o.get("scheme", "mbr") == "mbr":
+                raise JobError(T("Das Laufwerk ist größer als 2 TB. Bitte als Partitionsschema GPT wählen.",
+                                 "The drive is larger than 2 TB. Please choose GPT as the partition scheme."))
+            if dev["size"] > MBR_MAX and fs == "fat32":
+                raise JobError(T("FAT32 unterstützt maximal 2 TB.", "FAT32 supports at most 2 TB."))
+        missing = getattr(self.plat, "missing_tools", lambda *_: None)(fs)
+        if missing:
+            raise JobError(missing)
+        if not image or wtg_mode:
+            return
+        wim = info.get("install_wim") or {}
+        big = [f["path"] for f in info.get("large_files") or [] if f["path"].lower() != str(wim.get("path")).lower()]
+        if fs == "fat32" and big:
+            raise JobError(_too_big_for_fat32(big[0].lstrip("/")))
+        if fs == "fat32" and wim.get("size", 0) > FAT32_MAX_FILE and not getattr(self.plat, "can_split_wim", lambda: True)():
+            raise JobError(_no_split())
+        keep = int(o.get("persistence_mb") or 0)
+        if keep < 0 or (keep and info.get("persistence") and not IS_WINDOWS
+                        and dev["size"] - keep * MiB - 4 * MiB < (info.get("image_size") or 0)):
+            raise JobError(T("Für die Persistenz ist auf dem Stick zu wenig Platz. Bitte einen kleineren Wert wählen.",
+                             "There is not enough space on the drive for persistence. Please choose a smaller value."))
+
     def _eject_target(self):
         d = dict(self.dev)
         if IS_WINDOWS and getattr(self, "_parts", None):
@@ -130,6 +203,8 @@ class Job:
 
     def _cleanup(self):
         self._unmount_all()
+        if self._tmp_wim:
+            shutil.rmtree(os.path.dirname(self._tmp_wim), ignore_errors=True)
         if hasattr(self.plat, "unhold"):
             try:
                 self.plat.unhold(self.dev, self.log)
@@ -160,9 +235,14 @@ class Job:
                              a=human_size(self.dev["size"]), b=human_size(free)))
         sha = rawio.read_image(self.dev["raw"], self.dev["size"], out, self.p)
         if out.lower().endswith(".vhd"):
-            with open(out, "ab") as f:
-                f.write(diskimage.vhd_footer(self.dev["size"]))
-            sha = rawio.file_sha256(out, self.p)
+            try:
+                with open(out, "ab") as f:
+                    f.write(diskimage.vhd_footer(self.dev["size"]))
+                self.p.set_step(T("Prüfsumme wird berechnet", "Calculating checksum"), 100)
+                sha = rawio.file_sha256(out, self.p)
+            except BaseException:
+                os.remove(out)
+                raise
         with open(out + ".sha256", "w") as f:
             f.write(f"{sha}  {os.path.basename(out)}\n")
         uid, gid = self.o.get("uid"), self.o.get("gid")
@@ -216,8 +296,8 @@ class Job:
                     break
         if not good and not err:
             self.log(rawio.readback_report(dev["raw"]))
-        if not os.path.exists(dev["path"]) or (err and err.errno in (errno.ENODEV, errno.ENXIO)):
-            if good:
+        if (not IS_WINDOWS and not os.path.exists(dev["path"])) or (err and err.errno in (errno.ENODEV, errno.ENXIO)):
+            if good and hasattr(self.plat, "remember_limit"):
                 self.plat.remember_limit(dev, good)
                 raise JobError(T("Der Stick ist hinter {g} ausgestiegen, davor speichert er. Bitte abziehen, wieder "
                                  "einstecken und noch einmal reparieren: Flashy benutzt dann nur den vorderen Teil.",
@@ -238,7 +318,7 @@ class Job:
         else:
             self.log(T("Schreibtest bestanden.", "Write test passed."))
         self.plat.reread(dev, self.log)
-        self.o.update({"boot": "none", "scheme": "mbr", "target": "both", "quick": True, "cluster": None,
+        self.o.update({"boot": "none", "scheme": "gpt" if good > MBR_MAX else "mbr", "target": "both", "quick": True, "cluster": None,
                        "ext_label": False, "fs": "fat32" if dev["size"] <= 32 * 1024 ** 3 else "exfat",
                        "label": self.o.get("label") or "USB"})
         self._run_iso_or_format()
@@ -253,6 +333,8 @@ class Job:
             rawio.zero_head_tail(dev["raw"], dev["size"], 1 * MiB)
         self.p.set_step(T("Abbild wird geschrieben (DD-Modus)", "Writing image (DD mode)"), 0)
         written, sha = rawio.write_image(self.o["image"], info.get("compression"), dev["raw"], dev["size"], self.p, info)
+        if not written:
+            raise EOFError("empty image")
         self.summary.update({"mode": "dd", "written": written, "sha256_written": sha})
         self.log(T("{s} geschrieben.", "{s} written.", s=human_size(written)))
         if self.o.get("verify", True):
@@ -319,9 +401,10 @@ class Job:
             self.plat.format(parts[1], "ext4", plabel, None, self.log)
             if persist_kind == "debian":
                 pm = self.plat.mount(parts[1], self.log)
+                self.mounts.append(("dst", pm))
                 with open(os.path.join(pm, "persistence.conf"), "w") as f:
                     f.write("/ union\n")
-                self.plat.unmount(pm, self.log)
+                self._unmount_all()
 
         self.summary.update({"mode": "iso" if bootable else "format", "fs": fs, "label": label, "scheme": scheme})
 
@@ -430,7 +513,7 @@ class Job:
             self.summary["warnings"].append("wtg_no_uefi")
         if done["bios"]:
             done["bios"] = bool(self.plat.install_bios_windows(dev, boot, mnt, src, "fat32", self.log))
-        self.summary.update({"bios_boot": done["bios"], "uefi_boot": done["efi"]})
+        self.summary.update({"bios_boot": done["bios"] if bios else None, "uefi_boot": done["efi"]})
         if o.get("ext_label"):
             bootcfg.write_extended_label(win, o.get("label") or label, self.log)
 
@@ -479,12 +562,7 @@ class Job:
         if fs == "fat32" and wim and wim["size"] > FAT32_MAX_FILE:
             split_wim = wim["path"].lstrip("/")
             if not getattr(self.plat, "can_split_wim", lambda: True)():
-                raise JobError(T(
-                    "Die Windows-Installationsdatei ist größer als 4 GB und kann auf diesem System nicht für FAT32 "
-                    "aufgeteilt werden. Lösung: NTFS als Dateisystem wählen (startet auf BIOS-PCs) oder den Stick "
-                    "unter Windows 8/10/11 oder Linux (mit wimlib) erstellen.",
-                    "The Windows install file is larger than 4 GB and cannot be split for FAT32 on this system. "
-                    "Solution: choose NTFS (boots on BIOS PCs) or create the drive on Windows 8/10/11 or Linux (with wimlib)."))
+                raise JobError(_no_split())
         if src:
             self.mounts.append(("iso", src))
             self._iso_root = src
@@ -501,6 +579,7 @@ class Job:
             self.plat.split_wim(src_wim, dst_dir, self.log)
             if self._tmp_wim:
                 shutil.rmtree(os.path.dirname(self._tmp_wim), ignore_errors=True)
+                self._tmp_wim = None
 
         if self.o.get("verify", True):
             self._verify_files()
@@ -566,10 +645,15 @@ class Job:
         total = 0
         extra = 0
         src_real = os.path.realpath(src)
-        for dirpath, dirnames, filenames in os.walk(src, followlinks=False):
+        taken = set()
+
+        def unreadable(e):
+            raise _image_unreadable(e.filename or "") from e
+
+        for dirpath, dirnames, filenames in os.walk(src, followlinks=False, onerror=unreadable):
             rel_dir = os.path.relpath(dirpath, src)
             for d in dirnames:
-                os.makedirs(os.path.join(dst, rel_dir, d), exist_ok=True)
+                os.makedirs(os.path.join(dst, _safe_rel(os.path.normpath(os.path.join(rel_dir, d)).replace(os.sep, "/"))), exist_ok=True)
             for fn in filenames:
                 sp = os.path.join(dirpath, fn)
                 rel = os.path.normpath(os.path.join(rel_dir, fn)).replace(os.sep, "/")
@@ -582,16 +666,19 @@ class Job:
                         self.log(T("Übersprungen (Verknüpfung nach außen): {r}", "Skipped (link outside the ISO): {r}", r=rel))
                         continue
                 try:
-                    size = os.stat(sp).st_size
+                    st = os.stat(sp)
                 except OSError:
                     self.log(T("Übersprungen (defekter Link): {r}", "Skipped (broken link): {r}", r=rel))
                     continue
+                if not stat.S_ISREG(st.st_mode):
+                    self.log(T("Übersprungen (keine normale Datei): {r}", "Skipped (not a regular file): {r}", r=rel))
+                    continue
+                size, safe = st.st_size, _safe_rel(rel)
+                if self._taken(safe, taken):
+                    continue
                 if fs == "fat32" and size > FAT32_MAX_FILE:
-                    raise JobError(T("Datei {r} ist größer als 4 GB und passt nicht auf FAT32. "
-                                     "Bitte NTFS oder exFAT wählen oder den DD-Modus nutzen.",
-                                     "File {r} is larger than 4 GB and does not fit on FAT32. "
-                                     "Please choose NTFS or exFAT or use DD mode.", r=rel))
-                files.append((sp, os.path.join(dst, rel), size))
+                    raise JobError(_too_big_for_fat32(rel))
+                files.append((sp, os.path.join(dst, safe), size))
                 total += size
         self._check_space(dst, total + extra)
         self.log(T("Kopiere {n} Dateien ({s}) …", "Copying {n} files ({s}) …", n=len(files), s=human_size(total)))
@@ -605,7 +692,10 @@ class Job:
             h = hashlib.blake2b(digest_size=20)
             with open(sp, "rb") as fsrc, open(dp, "wb") as fdst:
                 while True:
-                    b = fsrc.read(4 * MiB)
+                    try:
+                        b = fsrc.read(4 * MiB)
+                    except OSError as e:
+                        raise _image_unreadable(os.path.relpath(sp, src)) from e
                     if not b:
                         break
                     fdst.write(b)
@@ -625,6 +715,14 @@ class Job:
         self.summary["files"] = len(files)
         self.summary["copied"] = total
 
+    def _taken(self, rel: str, taken: set) -> bool:
+        """FAT, exFAT und NTFS unterscheiden Groß- und Kleinschreibung nicht: Von „a“ und „A“ passt nur eine Datei."""
+        if rel.lower() in taken:
+            self.log(T("Übersprungen (Name kommt doppelt vor): {r}", "Skipped (name exists twice): {r}", r=rel))
+            return True
+        taken.add(rel.lower())
+        return False
+
     def _extract_builtin(self, iso: str, dst: str, fs: str, split_rel: str | None):
         """Kopiert die Dateien direkt aus der ISO – funktioniert ohne Einhängen (z. B. Windows 7)."""
         self.log(T("ISO lässt sich nicht einhängen – verwende eingebauten Entpacker.",
@@ -633,10 +731,9 @@ class Job:
             entries = isoinfo.list_files(iso)
         except (ValueError, OSError) + isoinfo.PARSE_ERRORS as e:
             raise JobError(T("Die ISO-Datei kann nicht gelesen werden: {e}", "The ISO file cannot be read: {e}", e=e)) from e
-        bad = '<>:"|?*\\'
-        files, total = [], 0
+        files, total, taken = [], 0, set()
         for rel, size, is_dir, extents, is_link in entries:
-            safe = "/".join("".join("_" if c in bad or ord(c) < 32 else c for c in part) for part in rel.split("/"))
+            safe = _safe_rel(rel)
             if not safe or any(part in ("", ".", "..") for part in safe.split("/")):
                 continue
             if is_link:
@@ -649,11 +746,10 @@ class Job:
             if split_rel and rel.lower() == split_rel.lower():
                 self._wim_extents = (extents, size)
                 continue
+            if self._taken(safe, taken):
+                continue
             if fs == "fat32" and size > FAT32_MAX_FILE:
-                raise JobError(T("Datei {r} ist größer als 4 GB und passt nicht auf FAT32. "
-                                 "Bitte NTFS oder exFAT wählen oder den DD-Modus nutzen.",
-                                 "File {r} is larger than 4 GB and does not fit on FAT32. "
-                                 "Please choose NTFS or exFAT or use DD mode.", r=rel))
+                raise JobError(_too_big_for_fat32(rel))
             files.append((target, size, extents))
             total += size
         self._check_space(dst, total + (self._wim_extents[1] if self._wim_extents else 0))
@@ -689,7 +785,7 @@ class Job:
                 self._copied.append((target, size, hashed.h.digest()))
             _flush_dir(dst)
             if split_rel and self._wim_extents:
-                tmp = tempfile.mkdtemp(prefix="flashy-wim-")
+                tmp = tempfile.mkdtemp(prefix="flashy-wim-", dir=_roomy_folder(self._wim_extents[1]))
                 self._tmp_wim = os.path.join(tmp, os.path.basename(split_rel))
                 ext, size = self._wim_extents
                 with open(self._tmp_wim, "wb") as out:
@@ -697,6 +793,42 @@ class Job:
         self.summary["files"] = len(files)
         self.summary["copied"] = total
 
+
+
+MBR_MAX = 2 * 1024 ** 4
+
+
+def _no_split() -> str:
+    return T("Die Windows-Installationsdatei ist größer als 4 GB und kann auf diesem System nicht für FAT32 "
+             "aufgeteilt werden. Lösung: NTFS als Dateisystem wählen (startet auf BIOS-PCs) oder den Stick "
+             "unter Windows 8/10/11 oder Linux (mit wimlib) erstellen.",
+             "The Windows install file is larger than 4 GB and cannot be split for FAT32 on this system. "
+             "Solution: choose NTFS (boots on BIOS PCs) or create the drive on Windows 8/10/11 or Linux (with wimlib).")
+
+
+def _too_big_for_fat32(rel: str) -> str:
+    return T("Datei {r} ist größer als 4 GB und passt nicht auf FAT32. Bitte NTFS oder exFAT wählen oder den DD-Modus nutzen.",
+             "File {r} is larger than 4 GB and does not fit on FAT32. Please choose NTFS or exFAT or use DD mode.", r=rel)
+
+
+def _image_unreadable(name: str) -> JobError:
+    return JobError(T("Das Abbild ist an einer Stelle nicht lesbar ({n}). Bitte neu herunterladen.",
+                      "Part of the image cannot be read ({n}). Please download it again.", n=name))
+
+
+def _safe_rel(rel: str) -> str:
+    """Ersetzt Zeichen, die FAT, exFAT und NTFS in Dateinamen nicht erlauben."""
+    return "/".join("".join("_" if c in '<>:"|?*\\' or ord(c) < 32 else c for c in part) for part in rel.split("/"))
+
+
+def _roomy_folder(need: int) -> str:
+    """Ordner für große Zwischendateien. /tmp liegt oft im Arbeitsspeicher, dann ist /var/tmp besser."""
+    folders = [d for d in (tempfile.gettempdir(), "" if IS_WINDOWS else "/var/tmp") if d and os.path.isdir(d)]
+    best = max(folders, key=lambda d: shutil.disk_usage(d).free)
+    if shutil.disk_usage(best).free < need:
+        raise JobError(T("Zum Aufteilen der Windows-Datei fehlen auf diesem PC {a} freier Platz.",
+                         "Splitting the Windows file needs {a} of free space on this PC.", a=human_size(need)))
+    return best
 
 
 IMAGE_ERRORS = (zipfile.BadZipFile, lzma.LZMAError, zlib.error, EOFError, diskimage.ImageError)
@@ -801,6 +933,19 @@ def interrupted_message(signum: int) -> str:
              "stopped responding. Please unplug the drive, plug it in again and retry.", n=name)
 
 
+def _report_cancelled(emit) -> int:
+    emit({"type": "done", "ok": False, "cancelled": True, "msg": T("Vorgang abgebrochen.", "Operation cancelled.")})
+    return 2
+
+
+def _report_damaged(emit, e) -> int:
+    emit({"type": "log", "msg": repr(e)})
+    emit({"type": "done", "ok": False, "msg": T(
+        "Das Abbild ist beschädigt und konnte nicht vollständig gelesen werden. Bitte neu herunterladen.",
+        "The image is damaged and could not be read completely. Please download it again.")})
+    return 1
+
+
 def run_job(opts: dict, emit, cancel_check) -> int:
     """Einstiegspunkt für Worker/Thread. Gibt Exit-Code zurück."""
     set_lang(opts.get("lang"))
@@ -811,22 +956,30 @@ def run_job(opts: dict, emit, cancel_check) -> int:
         emit({"type": "done", "ok": True, "summary": summary})
         return 0
     except Cancelled:
-        emit({"type": "done", "ok": False, "cancelled": True, "msg": T("Vorgang abgebrochen.", "Operation cancelled.")})
-        return 2
+        return _report_cancelled(emit)
     except Interrupted as e:
         emit({"type": "done", "ok": False, "msg": interrupted_message(e.signum)})
         return 1
     except JobError as e:
+        if cancel_check():
+            emit({"type": "log", "msg": str(e)})
+            return _report_cancelled(emit)
         emit({"type": "done", "ok": False, "msg": str(e)})
         return 1
     except IMAGE_ERRORS as e:
-        emit({"type": "log", "msg": repr(e)})
-        emit({"type": "done", "ok": False, "msg": T(
-            "Das Abbild ist beschädigt und konnte nicht vollständig gelesen werden. Bitte neu herunterladen.",
-            "The image is damaged and could not be read completely. Please download it again.")})
-        return 1
+        return _report_damaged(emit, e)
     except OSError as e:
+        if e.errno is None:
+            return _report_damaged(emit, e)
         emit({"type": "log", "msg": repr(e)})
+        full = {errno.ENOSPC: T("Der Platz auf dem Ziel reicht nicht aus.", "There is not enough space on the target."),
+                errno.EFBIG: T("Die Datei ist für das Dateisystem am Ziel zu groß. FAT32 kann höchstens 4 GB je Datei. "
+                               "Bitte einen anderen Ordner wählen.",
+                               "The file is too large for the file system at the target. FAT32 allows at most 4 GB per file. "
+                               "Please choose another folder.")}.get(e.errno)
+        if full:
+            emit({"type": "done", "ok": False, "msg": full})
+            return 1
         if e.errno in DEVICE_ERRNOS:
             emit({"type": "done", "ok": False, "msg": device_gone_message(e.strerror or "")})
             return 1
@@ -836,6 +989,8 @@ def run_job(opts: dict, emit, cancel_check) -> int:
             e=e.strerror or e)})
         return 1
     except Exception as e:
+        if type(e).__name__ == "ZstdError":
+            return _report_damaged(emit, e)
         import traceback
         emit({"type": "log", "msg": traceback.format_exc()})
         emit({"type": "done", "ok": False, "msg": T("Unerwarteter Fehler: {e}", "Unexpected error: {e}", e=e)})

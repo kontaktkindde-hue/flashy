@@ -37,4 +37,5 @@ find "$T/flashy-$V" -name __pycache__ -prune -exec rm -rf {} +
 tar -C "$T" --owner=0 --group=0 --sort=name -czf "dist/flashy-$V.tar.gz" "flashy-$V"
 [ ! -f build-windows/dist/Flashy.exe ] || cp build-windows/dist/Flashy.exe "dist/Flashy-$V-portable.exe"
 [ ! -f build-windows/dist/Flashy-Setup.exe ] || cp build-windows/dist/Flashy-Setup.exe "dist/Flashy-Setup-$V.exe"
+[ -z "${APPIMAGE_RUNTIME:-}" ] || sh packaging/appimage/build.sh "$APPIMAGE_RUNTIME"
 ( cd dist && sha256sum [Ff]lashy* > SHA256SUMS && ls -l )

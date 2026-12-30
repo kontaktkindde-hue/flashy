@@ -17,7 +17,7 @@ import tempfile
 import time
 
 from .i18n import T
-from .util import GiB, JobError, powershell, run, stream, win_exe
+from .util import GiB, JobError, powershell, ps_quote, run, stream, win_exe
 
 FS_WIN = {"fat32": "FAT32", "ntfs": "NTFS", "exfat": "exFAT"}
 
@@ -51,6 +51,7 @@ foreach ($disk in Get-Disk) {
   $out += [pscustomobject]@{
     index = $n; model = $model; size = [int64]$disk.Size; bus = $bus; media = $media
     readonly = [bool]$disk.IsReadOnly; letters = $letters; labels = $labels
+    serial = ([string]$disk.SerialNumber).Trim()
   }
 }
 ConvertTo-Json -InputObject @($out) -Depth 4 -Compress
@@ -164,6 +165,7 @@ class WindowsPlatform:
                 "size": size,
                 "vendor": "",
                 "model": name,
+                "serial": str(d.get("serial") or ""),
                 "name": name,
                 "labels": [x for x in (d.get("labels") or []) if isinstance(x, str)],
                 "mounts": [f"{x}:" for x in letters],
@@ -273,6 +275,12 @@ class WindowsPlatform:
     @staticmethod
     def _free_letter(exclude=()) -> str:
         used = {c for c in string.ascii_uppercase if os.path.exists(f"{c}:\\")}
+        try:
+            import ctypes
+            mask = ctypes.windll.kernel32.GetLogicalDrives()
+            used |= {c for i, c in enumerate(string.ascii_uppercase) if mask >> i & 1}
+        except AttributeError:
+            pass
         for c in reversed("DEFGHIJKLMNOPQRSTUVWXYZ"):
             if c not in used and c not in exclude:
                 return c
@@ -289,10 +297,10 @@ class WindowsPlatform:
                 fat32.format_fat32(lv.fd, 0, size, label, cluster, log, hidden_sectors=offset // 512)
             self.mount(part, log)
             return
-        clean_label = label.replace("'", "").replace('"', "")
+        clean_label = label.replace('"', "")
         if MODERN:
             cmd = (f"Format-Volume -DriveLetter {part[0]} -FileSystem {FS_WIN[fs]} -Force -Confirm:$false "
-                   f"-NewFileSystemLabel '{clean_label}'")
+                   f"-NewFileSystemLabel {ps_quote(clean_label)}")
             if cluster:
                 cmd += f" -AllocationUnitSize {int(cluster)}"
             if powershell(cmd + " | Out-Null", check=False, log=log, timeout=3600).returncode == 0:
@@ -317,8 +325,7 @@ class WindowsPlatform:
         """ISO einhängen (ab Windows 8). Unter Windows 7 nutzt Flashy den eingebauten Entpacker."""
         if not MODERN:
             return None
-        q = iso.replace("'", "''")
-        ps = (f"$i = Mount-DiskImage -ImagePath '{q}' -PassThru -StorageType ISO -Access ReadOnly; "
+        ps = (f"$i = Mount-DiskImage -ImagePath {ps_quote(iso)} -PassThru -StorageType ISO -Access ReadOnly; "
               "for ($k = 0; $k -lt 20; $k++) { $l = ($i | Get-Volume).DriveLetter; if ($l) { break }; "
               "Start-Sleep -Milliseconds 300 }; $l")
         out = powershell(ps, check=False, log=log, timeout=120).stdout.strip()
@@ -328,8 +335,7 @@ class WindowsPlatform:
 
     def unmount_iso(self, mnt: str, log, iso: str | None = None):
         if iso and MODERN:
-            q = iso.replace("'", "''")
-            powershell(f"Dismount-DiskImage -ImagePath '{q}' | Out-Null", check=False, log=log)
+            powershell(f"Dismount-DiskImage -ImagePath {ps_quote(iso)} | Out-Null", check=False, log=log)
 
     def can_split_wim(self) -> bool:
         return MODERN

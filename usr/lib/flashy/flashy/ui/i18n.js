@@ -78,6 +78,10 @@ const I18N = {
     hash_compare: "Mit der Prüfsumme von der Download-Seite vergleichen",
     hash_ok: "Stimmt überein – die Datei ist in Ordnung.", hash_bad: "Stimmt nicht überein – die Datei ist beschädigt oder eine andere Version.",
     speed_eta: "{speed}/s · noch {eta}", elapsed: "Dauer {t}",
+    notes_title: "Fertig, mit Einschränkung",
+    p_n_bios_d: "Auf alten BIOS-PCs startet dieser Stick nicht, der BIOS-Start ließ sich nicht einrichten. Der Grund steht im Protokoll.",
+    p_n_wtg_no_uefi_d: "Dieses Windows bringt keine Startdateien für UEFI mit. Der Stick startet nur auf PCs mit BIOS oder CSM.",
+    p_n_win7_efi_failed_d: "Der UEFI-Start für Windows 7 ließ sich nicht ergänzen. Der Stick startet nur auf PCs mit BIOS oder CSM.",
     p_no_split: "Große Windows-Datei", p_no_split_d: "Die Installationsdatei ist größer als 4 GB und kann auf diesem System nicht für FAT32 aufgeteilt werden.",
     p_no_split_f: "NTFS wählen (startet auf BIOS-PCs) oder den Stick unter Windows 8/10/11 bzw. Linux mit wimlib erstellen.",
     p_disk_generic: "Disk-Abbild", p_disk_generic_d: "Wird 1:1 geschrieben (z. B. Raspberry Pi, Sicherungen). Ein PC-Bootloader wurde nicht gefunden – das ist bei Abbildern für Einplatinencomputer normal.",
@@ -188,6 +192,10 @@ const I18N = {
     hash_compare: "Compare with the checksum from the download page",
     hash_ok: "Match – the file is fine.", hash_bad: "No match – the file is damaged or a different version.",
     speed_eta: "{speed}/s · {eta} left", elapsed: "Took {t}",
+    notes_title: "Done, with a limitation",
+    p_n_bios_d: "This drive does not boot on old BIOS PCs because BIOS boot could not be set up. The log shows the reason.",
+    p_n_wtg_no_uefi_d: "This Windows has no boot files for UEFI. The drive only boots on PCs with BIOS or CSM.",
+    p_n_win7_efi_failed_d: "UEFI boot for Windows 7 could not be added. The drive only boots on PCs with BIOS or CSM.",
     p_no_split: "Large Windows file", p_no_split_d: "The install file is larger than 4 GB and cannot be split for FAT32 on this system.",
     p_no_split_f: "Choose NTFS (boots on BIOS PCs) or create the drive on Windows 8/10/11 or Linux with wimlib.",
     p_disk_generic: "Disk image", p_disk_generic_d: "Written 1:1 (e.g. Raspberry Pi, backups). No PC boot loader found – this is normal for single-board computer images.",
@@ -225,7 +233,7 @@ const I18N = {
 let LANG = "de";
 function t(key, vars) {
   let s = (I18N[LANG] && I18N[LANG][key]) ?? I18N.de[key] ?? key;
-  if (vars) for (const [k, v] of Object.entries(vars)) s = s.replaceAll(`{${k}}`, v);
+  if (vars) for (const [k, v] of Object.entries(vars)) s = s.replaceAll(`{${k}}`, () => v);
   return s;
 }
 function applyI18n(root = document) {

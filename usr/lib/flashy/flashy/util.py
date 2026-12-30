@@ -12,6 +12,7 @@ IS_WINDOWS = os.name == "nt"
 IS_LINUX = sys.platform.startswith("linux")
 FLATPAK_INFO = "/.flatpak-info"
 IN_FLATPAK = IS_LINUX and os.path.exists(FLATPAK_INFO)
+APPDIR = os.environ.get("FLASHY_APPDIR", "") if IS_LINUX else ""
 
 MiB = 1024 * 1024
 GiB = 1024 * MiB
@@ -250,6 +251,29 @@ def stream(cmd, on_line, *, check_cancel=lambda: None, log=None) -> None:
             raise JobError(device_gone_message(name))
         raise JobError(T("Befehl fehlgeschlagen ({n}): {t}", "Command failed ({n}): {t}", n=name,
                          t=tail[-1] if tail else f"exit {code}"))
+
+
+def ps_quote(text) -> str:
+    """Text als Zeichenkette für PowerShell. Dort beenden auch typografische Anführungszeichen (‘ ’ ‚ ‛) die Zeichenkette:
+    Ohne Verdoppeln könnte der Name eines Abbilds Befehle ausführen."""
+    return "'" + re.sub("(['\u2018\u2019\u201a\u201b])", r"\1\1", str(text)) + "'"
+
+
+def lies_on_drive(path: str, dev: dict) -> bool:
+    """Liegt die Datei (oder der Ordner) auf diesem Laufwerk?"""
+    real = os.path.normcase(os.path.realpath(path))
+    for m in dev.get("mounts") or []:
+        mp = os.path.normcase(os.path.realpath(m + "\\" if m.endswith(":") else m))
+        if real == mp or real.startswith(mp.rstrip("\\/") + os.sep):
+            return True
+    if IS_LINUX and dev.get("path"):
+        try:
+            n = os.stat(real).st_dev
+            node = os.path.realpath(f"/sys/dev/block/{os.major(n)}:{os.minor(n)}")
+        except OSError:
+            return False
+        return os.path.basename(os.path.realpath(dev["path"])) in node.split("/")
+    return False
 
 
 def powershell(script: str, *, check=True, log=None, timeout=None) -> subprocess.CompletedProcess:

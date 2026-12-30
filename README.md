@@ -1,7 +1,7 @@
 # Flashy: bootable USB drives for Windows and Linux
 
 [![Tests](../../actions/workflows/tests.yml/badge.svg?branch=main)](../../actions/workflows/tests.yml)
-[![Latest release](https://img.shields.io/badge/Latest%20Release-v2.5.1-ffd60a)](../../releases/latest)
+[![Latest release](https://img.shields.io/badge/Latest%20Release-v2.5.2-ffd60a)](../../releases/latest)
 [![License: Flashy License](https://img.shields.io/badge/License-Free%20to%20use-007ec6)](LICENSE)
 ![Platform: Windows and Linux](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux-555)
 [![Support](https://img.shields.io/badge/Support-Buy%20Me%20a%20Coffee-ffd60a?logo=buymeacoffee&logoColor=white)](https://buymeacoffee.com/kindde.studio)
@@ -39,11 +39,12 @@ Built-in disks and the running system are never offered. USB hard drives only ap
 
 | System | File | |
 |---|---|---|
-| **Windows 10 and 11** | [Flashy-Setup-2.5.1.exe](../../releases/latest/download/Flashy-Setup-2.5.1.exe) | Setup with Start menu entry |
-| Windows, no installation | [Flashy-2.5.1-portable.exe](../../releases/latest/download/Flashy-2.5.1-portable.exe) | One file, start it directly |
-| **Linux, with a window** | [Flashy-Setup-2.5.1.run](../../releases/latest/download/Flashy-Setup-2.5.1.run) | Uses your package manager |
-| Ubuntu, Debian, Mint, Pop!_OS | [flashy_2.5.1_all.deb](../../releases/latest/download/flashy_2.5.1_all.deb) | Package |
-| Other distributions | [flashy-2.5.1.tar.gz](../../releases/latest/download/flashy-2.5.1.tar.gz) | Source with `install.sh` |
+| **Windows 10 and 11** | [Flashy-Setup-2.5.2.exe](../../releases/latest/download/Flashy-Setup-2.5.2.exe) | Setup with Start menu entry |
+| Windows, no installation | [Flashy-2.5.2-portable.exe](../../releases/latest/download/Flashy-2.5.2-portable.exe) | One file, start it directly |
+| **Linux, with a window** | [Flashy-Setup-2.5.2.run](../../releases/latest/download/Flashy-Setup-2.5.2.run) | Uses your package manager |
+| Linux, no installation | [Flashy-2.5.2-x86_64.AppImage](../../releases/latest/download/Flashy-2.5.2-x86_64.AppImage) | One file for 64-bit PCs |
+| Ubuntu, Debian, Mint, Pop!_OS | [flashy_2.5.2_all.deb](../../releases/latest/download/flashy_2.5.2_all.deb) | Package |
+| Other distributions | [flashy-2.5.2.tar.gz](../../releases/latest/download/flashy-2.5.2.tar.gz) | Source with `install.sh` |
 
 All versions are under [Releases](../../releases). The checksums are in `SHA256SUMS`.
 
@@ -59,22 +60,31 @@ If the WebView2 Runtime is missing, as on a fresh Windows 10, the setup offers t
 ### Linux
 
 ```sh
-sh Flashy-Setup-2.5.1.run
+sh Flashy-Setup-2.5.2.run
 ```
 
 or with the package:
 
 ```sh
-sudo apt install ./flashy_2.5.1_all.deb
+sudo apt install ./flashy_2.5.2_all.deb
 ```
 
 or from the source archive:
 
 ```sh
-tar xf flashy-2.5.1.tar.gz
-cd flashy-2.5.1
+tar xf flashy-2.5.2.tar.gz
+cd flashy-2.5.2
 sudo ./install.sh
 ```
+
+or without installing anything, as an AppImage:
+
+```sh
+chmod +x Flashy-2.5.2-x86_64.AppImage
+./Flashy-2.5.2-x86_64.AppImage
+```
+
+The AppImage brings its own window libraries. For writing it uses Python 3 and the drive tools of your system, and Flashy tells you if one is missing. In the terminal: `sudo ./Flashy-2.5.2-x86_64.AppImage write image.iso /dev/sdb`.
 
 The setup and the script support apt, dnf, pacman, zypper, apk and xbps. Templates for RPM and AUR are in `packaging/`.
 
@@ -100,7 +110,10 @@ Windows To Go, version 2.5.0 in virtual machines:
 | Windows 11 | Windows 10 Pro (GPT) | starts with UEFI and Secure Boot |
 
 **On a real PC:** Linux Mint stick written with Flashy, booted, and Linux Mint installed from it without problems.
-Windows 10 and 11 were tested in virtual machines because no other PC was available.
+A user reported Windows To Go with Tiny11 running from an external USB SSD on their own PC. On slow USB sticks, writing took about an hour and starting took very long.
+Our own tests of Windows 10 and 11 ran in virtual machines.
+
+**AppImage:** used in a Linux Mint virtual machine to write a drive that starts with BIOS and UEFI. On Arch Linux and Debian 12 only the window was tested.
 
 Other distributions and more real PCs: [your report](../../issues) helps.
 
@@ -147,6 +160,7 @@ Flashy picks the right mode itself.
 python3 usr/lib/flashy/run.py       # run from the source folder
 python3 -m pytest tests -q          # needs no root and no drive
 ./build.sh                          # packages in dist/
+packaging/appimage/build.sh RUNTIME # AppImage, on Ubuntu 26.04
 .\Build-Windows.ps1                 # Flashy.exe and the setup, on Windows
 ```
 

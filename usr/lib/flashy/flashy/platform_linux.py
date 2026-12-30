@@ -85,6 +85,20 @@ class LinuxPlatform:
                 devices.append(entry)
         return devices, damaged
 
+    def missing_tools(self, fs: str) -> str | None:
+        """Fehlt ein Programm zum Partitionieren oder Formatieren? Wird vor dem Löschen gefragt."""
+        if not (which("sfdisk") or which("parted")):
+            return T("'sfdisk' fehlt. Installieren mit: {c}", "'sfdisk' is missing. Install it with: {c}", c=install_hint("part"))
+        if fs == "ntfs" and not (which("mkfs.ntfs") or which("mkntfs")):
+            return T("NTFS-Werkzeuge fehlen. Installieren mit: {c}", "NTFS tools are missing. Install them with: {c}", c=install_hint("ntfs"))
+        if fs == "exfat" and not (which("mkfs.exfat") or which("mkexfatfs")):
+            return T("exFAT-Werkzeuge fehlen. Installieren mit: {c}", "exFAT tools are missing. Install them with: {c}", c=install_hint("exfat"))
+        if fs in ("ext2", "ext3", "ext4") and not which(f"mkfs.{fs}"):
+            return T("mkfs.{fs} fehlt. Installieren mit: {c}", "mkfs.{fs} is missing. Install it with: {c}", fs=fs, c=install_hint("ext"))
+        if fs == "fat16" and not (which("mkfs.vfat") or which("mkfs.fat")):
+            return T("Es fehlt: dosfstools", "Missing: dosfstools")
+        return None
+
     def make_writable(self, dev: dict, log):
         """Hebt einen Schreibschutz auf, den nur das System gesetzt hat."""
         run(["blockdev", "--setrw", dev["path"]], check=False, log=log)
@@ -398,10 +412,10 @@ class LinuxPlatform:
 
     def mount(self, part: str, log, readonly=False) -> str:
         mnt = tempfile.mkdtemp(prefix="flashy-dst-")
-        opts = ["-o", "ro"] if readonly else []
-        r = run(["mount", *opts, part, mnt], check=False, log=log)
+        opts = "nosuid,nodev" + (",ro" if readonly else "")
+        r = run(["mount", "-o", opts, part, mnt], check=False, log=log)
         if r.returncode != 0:
-            r = run(["mount", "-t", "ntfs-3g", part, mnt], check=False, log=log)
+            r = run(["mount", "-t", "ntfs-3g", "-o", opts, part, mnt], check=False, log=log)
             if r.returncode != 0:
                 os.rmdir(mnt)
                 raise JobError(T("Partition {part} konnte nicht eingehängt werden.", "Could not mount partition {part}.", part=part))
@@ -428,9 +442,9 @@ class LinuxPlatform:
 
     def mount_iso(self, iso: str, log) -> str | None:
         mnt = tempfile.mkdtemp(prefix="flashy-iso-")
-        r = run(["mount", "-o", "loop,ro", iso, mnt], check=False, log=log)
+        r = run(["mount", "-o", "loop,ro,nosuid,nodev,noexec", iso, mnt], check=False, log=log)
         if r.returncode != 0:
-            r = run(["mount", "-t", "udf", "-o", "loop,ro", iso, mnt], check=False, log=log)
+            r = run(["mount", "-t", "udf", "-o", "loop,ro,nosuid,nodev,noexec", iso, mnt], check=False, log=log)
         if r.returncode != 0:
             os.rmdir(mnt)
             return None
@@ -547,7 +561,11 @@ class LinuxPlatform:
             log(T("Hinweis: GRUB (i386-pc) nicht gefunden – BIOS-Start nicht eingerichtet, UEFI funktioniert.", "Note: GRUB (i386-pc) not found – BIOS boot not set up, UEFI works."))
             return False
         prefix = "grub2" if grub.endswith("grub2-install") else "grub"
-        run([grub, "--target=i386-pc", "--force", "--removable", f"--boot-directory={mnt}/boot", dev["path"]], log=log)
+        if run([grub, "--target=i386-pc", "--force", "--removable", f"--boot-directory={mnt}/boot", dev["path"]],
+               check=False, log=log).returncode != 0:
+            log(T("GRUB ließ sich nicht einrichten – BIOS-Start geht nicht, UEFI funktioniert.",
+                  "GRUB could not be set up – BIOS boot is not available, UEFI works."))
+            return False
         cfg_dir = os.path.join(mnt, "boot", prefix)
         os.makedirs(cfg_dir, exist_ok=True)
         with open(os.path.join(cfg_dir, "grub.cfg"), "w") as f:
@@ -610,7 +628,7 @@ class LinuxPlatform:
 
     def host_locale(self) -> dict:
         lang = (os.environ.get("LC_ALL") or os.environ.get("LANG") or "en_US.UTF-8").split(".")[0]
-        if lang in ("C", "POSIX"):
+        if not re.fullmatch(r"[a-z]{2,3}_[A-Z]{2}", lang) or lang in ("en_DE", "en_DK", "en_SE", "en_IL", "en_SC"):
             lang = "en_US"
         tz = ""
         try:

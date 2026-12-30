@@ -15,6 +15,7 @@ sys.path.insert(0, HERE)
 from flashy import AUTHOR, DEVELOPER, DONATE_URL, WEBSITE, __version__, terms, webview2
 from flashy.i18n import T, set_lang, get_lang
 from flashy.uninstall_windows import KEY
+from flashy.util import ps_quote
 
 PAYLOAD = os.path.join(HERE, "payload")
 FILES = ("Flashy.exe", "LICENSE.txt")
@@ -81,11 +82,11 @@ def register(folder: str, size: int):
 
 
 def shortcuts(folder: str, desktop: bool):
-    exe = os.path.join(folder, "Flashy.exe").replace("'", "''")
+    exe = ps_quote(os.path.join(folder, "Flashy.exe"))
     places = ["CommonPrograms"] + (["CommonDesktopDirectory"] if desktop else [])
     script = "$ErrorActionPreference='Stop';$s=New-Object -ComObject WScript.Shell;" + "".join(
         f"$l=$s.CreateShortcut((Join-Path ([Environment]::GetFolderPath('{p}')) 'Flashy.lnk'));"
-        f"$l.TargetPath='{exe}';$l.WorkingDirectory=(Split-Path '{exe}');$l.Description='Flashy';$l.Save();" for p in places)
+        f"$l.TargetPath={exe};$l.WorkingDirectory=(Split-Path {exe});$l.Description='Flashy';$l.Save();" for p in places)
     shell = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), r"System32\WindowsPowerShell\v1.0\powershell.exe")
     r = subprocess.run([shell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script],
                        capture_output=True, creationflags=0x08000000, stdin=subprocess.DEVNULL)

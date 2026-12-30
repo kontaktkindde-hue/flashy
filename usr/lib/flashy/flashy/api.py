@@ -1,6 +1,7 @@
 """JavaScript-API für die Oberfläche (pywebview js_api)."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import platform as pyplatform
@@ -16,7 +17,7 @@ from collections import deque
 from . import APP_NAME, AUTHOR, DEVELOPER, DONATE_URL, PRO_PRICE, PRO_URL, WEBSITE, __version__, diskimage, hashing, isoinfo, multi, pro, report, terms
 from .i18n import T, set_lang, system_lang
 from .job import get_platform, interrupted_message, recheck_device, run_job
-from .util import IN_FLATPAK, IS_WINDOWS, Interrupted, JobError, flatpak_paths, which
+from .util import APPDIR, IN_FLATPAK, IS_WINDOWS, Interrupted, JobError, flatpak_paths, lies_on_drive, which
 
 BACKUP_EXT = ("img", "vhd", "iso")
 MIN_HEIGHT = 390
@@ -46,11 +47,39 @@ def is_admin() -> bool:
 def worker_command(job_file: str) -> list[str]:
     if getattr(sys, "frozen", False):
         return [sys.executable, "--worker", job_file]
+    if APPDIR:
+        return [os.path.join(APPDIR, "AppRun"), "--worker", job_file]
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     helper = os.path.join(root, "flashy-worker")
     if os.name != "nt" and os.access(helper, os.X_OK) and os.stat(helper).st_uid == 0:
         return [helper, job_file]
     return [sys.executable, os.path.join(root, "run.py"), "--worker", job_file]
+
+
+APPIMAGE_ROOT_SCRIPT = """set -eu
+umask 022
+dir=$(mktemp -d /tmp/flashy-root.XXXXXX)
+trap 'rm -rf "$dir"' EXIT
+cp -- "$1" "$dir/data"
+if [ "$(sha256sum < "$dir/data" | cut -d' ' -f1)" != "$2" ]; then
+  echo "Die Programmdateien wurden verändert / The program files were modified." >&2
+  exit 1
+fi
+tar -xzf "$dir/data" -C "$dir"
+rc=0
+"$3" -I -B "$dir/flashy/run.py" --worker "$4" || rc=$?
+exit "$rc"
+"""
+
+
+def appimage_launch(python: str) -> tuple:
+    """Root kann nicht in das eingehängte AppImage sehen: Programm kopieren, prüfen und in einem Root-Ordner starten."""
+    tmpdir = tempfile.mkdtemp(prefix="flashy-job-")
+    data = os.path.join(tmpdir, "worker.tar.gz")
+    shutil.copyfile(os.path.join(APPDIR, "worker.tar.gz"), data)
+    with open(data, "rb") as f:
+        digest = hashlib.sha256(f.read()).hexdigest()
+    return tmpdir, ["pkexec", "/bin/sh", "-c", APPIMAGE_ROOT_SCRIPT, "flashy", data, digest, python]
 
 
 class Api:
@@ -215,22 +244,24 @@ class Api:
         return {"ok": True, "path": path}
 
     def start_checksum(self, path):
-        if self._hash["running"]:
-            return False
-        self._hash = {"running": True, "percent": 0, "result": None, "cancel": False}
+        self._hash["cancel"] = True
+        h = self._hash = {"running": True, "percent": 0, "result": None, "cancel": False}
 
         def work():
-            h = self._hash
-            h["result"] = hashing.compute(path, on_progress=lambda pc: h.__setitem__("percent", pc),
-                                          cancel=lambda: h["cancel"])
-            h["running"] = False
+            try:
+                h["result"] = hashing.compute(path, on_progress=lambda pc: h.__setitem__("percent", pc),
+                                              cancel=lambda: h["cancel"])
+            except OSError as e:
+                h["error"] = str(e)
+            finally:
+                h["running"] = False
 
         threading.Thread(target=work, daemon=True).start()
         return True
 
     def poll_checksum(self):
         h = self._hash
-        return {"running": h["running"], "percent": round(h["percent"], 1), "result": h["result"]}
+        return {"running": h["running"], "percent": round(h["percent"], 1), "result": h["result"], "error": h.get("error")}
 
     def cancel_checksum(self):
         self._hash["cancel"] = True
@@ -296,6 +327,10 @@ class Api:
             return {"ok": False, "msg": str(e)}
         self._cancel_file = os.path.join(tmpdir, "cancel")
         opts["cancel_file"] = self._cancel_file
+        if self._cancel_flag:
+            shutil.rmtree(tmpdir, ignore_errors=True)
+            self._emit({"type": "done", "ok": False, "cancelled": True, "msg": T("Vorgang abgebrochen.", "Operation cancelled.")})
+            return {"ok": True}
         job_file = os.path.join(tmpdir, "job.json")
         with open(job_file, "w", encoding="utf-8") as f:
             json.dump(opts, f)
@@ -305,6 +340,7 @@ class Api:
                                           errors="replace", bufsize=1)
         except OSError as e:
             self._running = False
+            shutil.rmtree(tmpdir, ignore_errors=True)
             return {"ok": False, "msg": T("Start mit Root-Rechten fehlgeschlagen: {e}", "Starting with root rights failed: {e}", e=e)}
         threading.Thread(target=self._read_worker, args=(tmpdir,), daemon=True).start()
         return {"ok": True}
@@ -312,6 +348,12 @@ class Api:
     @staticmethod
     def _worker_launch():
         """Ordner für die Auftragsdatei und Startbefehl (ohne Auftragsdatei) für den Root-Prozess."""
+        if APPDIR:
+            py = which("python3")
+            if not py:
+                raise JobError(T("Für das Schreiben braucht Flashy „python3“ auf dem System.",
+                                 "To write drives, Flashy needs “python3” on the system."))
+            return appimage_launch(py)
         if not IN_FLATPAK:
             cmd = worker_command("")[:-1]
             return tempfile.mkdtemp(prefix="flashy-job-"), ["pkexec", *cmd]
@@ -340,6 +382,8 @@ class Api:
             try:
                 ev = json.loads(line)
             except ValueError:
+                ev = None
+            if not isinstance(ev, dict):
                 ev = {"type": "log", "msg": line}
             if ev.get("type") == "done":
                 got_done = True
@@ -384,16 +428,18 @@ def _load_settings() -> dict:
     try:
         with open(_settings_path(), encoding="utf-8") as f:
             data = json.load(f)
-        return {k: v for k, v in data.items() if k in DEFAULT_SETTINGS}
-    except (OSError, ValueError):
+        return {k: v for k, v in data.items() if k in DEFAULT_SETTINGS and type(v) is type(DEFAULT_SETTINGS[k])}
+    except (OSError, ValueError, AttributeError):
         return {}
 
 
 def _save_settings(data: dict):
+    path = _settings_path()
     try:
-        os.makedirs(os.path.dirname(_settings_path()), exist_ok=True)
-        with open(_settings_path(), "w", encoding="utf-8") as f:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path + ".new", "w", encoding="utf-8") as f:
             json.dump(data, f, indent=1)
+        os.replace(path + ".new", path)
     except OSError:
         pass
 
@@ -418,12 +464,9 @@ def _check_backup_path(path, dev: dict) -> str | None:
     folder = os.path.dirname(os.path.abspath(path))
     if not os.path.isdir(folder) or path.startswith(("/dev/", "\\\\.\\")):
         return T("Der Zielordner existiert nicht.", "The target folder does not exist.")
-    norm = os.path.normcase(os.path.abspath(path))
-    for m in dev.get("mounts") or []:
-        mp = os.path.normcase(os.path.abspath(m if not m.endswith(":") else m + "\\"))
-        if norm == mp or norm.startswith(mp.rstrip("\\/") + os.sep):
-            return T("Die Sicherung kann nicht auf dem Stick selbst gespeichert werden.",
-                     "The backup cannot be saved on the drive itself.")
+    if lies_on_drive(folder, dev):
+        return T("Die Sicherung kann nicht auf dem Stick selbst gespeichert werden.",
+                 "The backup cannot be saved on the drive itself.")
     return None
 
 
@@ -452,9 +495,9 @@ def worker_main(job_file: str) -> int:
 
     def emit(ev):
         try:
-            sys.stdout.write(json.dumps(ev, ensure_ascii=False) + "\n")
+            sys.stdout.write(json.dumps(ev) + "\n")
             sys.stdout.flush()
-        except (OSError, ValueError):
+        except (OSError, ValueError, RuntimeError):
             pass
 
     import signal

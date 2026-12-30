@@ -63,11 +63,11 @@ def _parser() -> argparse.ArgumentParser:
     return p
 
 
-COMMANDS = ("list", "info", "write", "-h", "--help", "--version")
-
-
 def main(argv: list[str]) -> int:
     set_lang(None)
+    for out in (sys.stdout, sys.stderr):
+        if hasattr(out, "reconfigure"):
+            out.reconfigure(errors="replace")
     a = _parser().parse_args(argv)
     try:
         return {"list": _list, "info": _info, "write": _write, "repair": _repair, "pro": _pro}[a.cmd](a)
@@ -159,20 +159,31 @@ def _confirm(a) -> int:
         word = T("ja", "yes")
         ask = T("Alle Daten auf diesem Laufwerk werden gelöscht. Weiter mit „ja“: ",
                 "All data on this drive will be erased. Type “yes” to continue: ")
-        if input(ask).strip().lower() != word:
+        try:
+            answer = input(ask).strip().lower()
+        except EOFError:
+            answer = ""
+        if answer != word:
             return _err(T("Abgebrochen, nichts wurde geändert.", "Cancelled, nothing was changed."))
     return 0
 
 
-def _run(opts: dict) -> int:
+def _stop_on_signal() -> list:
+    """Strg+C, kill und ein getrenntes SSH brechen sauber ab: aushängen und aufräumen statt sofort beenden."""
     stop = []
-    signal.signal(signal.SIGINT, lambda *_: stop.append(1))
+    for name in ("SIGINT", "SIGTERM", "SIGHUP"):
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), lambda *_: stop.append(1))
+    return stop
+
+
+def _run(opts: dict) -> int:
+    stop = _stop_on_signal()
     return run_job(opts, _Printer(), lambda: bool(stop))
 
 
 def _run_many(opts: dict, devs: list[dict], report_path: str | None) -> int:
-    stop, last = [], {}
-    signal.signal(signal.SIGINT, lambda *_: stop.append(1))
+    stop, last = _stop_on_signal(), {}
     show = _Printer()
 
     def emit(ev):
@@ -248,6 +259,8 @@ def _write(a) -> int:
             return _err(T("Für Windows To Go bitte eine Edition angeben. „flashy info“ zeigt die Liste.",
                           "Please pass an edition for Windows To Go. “flashy info” shows the list."))
         mode = "wtg"
+    if a.persistence < 0:
+        return _err(T("Die Persistenz darf nicht negativ sein.", "Persistence must not be negative."))
     if a.persistence and (mode != "iso" or not info["persistence"]):
         return _err(T("Persistenz geht nur im ISO-Modus mit Ubuntu- oder Debian-Abbildern.",
                       "Persistence only works in ISO mode with Ubuntu or Debian images."))
@@ -262,6 +275,14 @@ def _write(a) -> int:
             "win": {"no_bitlocker": True, "bypass_online": True, "local_user": a.user, "offline_disks": not a.internal_disks} if edition else {}, "quick": True, "ext_label": False, "verify": not a.no_verify,
             "persistence_mb": a.persistence * 1024, "eject": a.eject}
     return _run_many(opts, devs, a.report) if many else _run(opts)
+
+
+def notes(summary: dict) -> list[str]:
+    """Was trotz Erfolg nicht geht, z. B. der Start auf alten BIOS-PCs."""
+    found = [w for w in summary.get("warnings") or [] if w in ("wtg_no_uefi", "win7_efi_failed")]
+    if summary.get("bios_boot") is False:
+        found.append("bios")
+    return [_problem_text("n_" + k)[1] for k in found]
 
 
 class _Printer:
@@ -292,3 +313,6 @@ class _Printer:
             if self.open:
                 self._line("", True)
             _err(ev["msg"])
+        elif kind == "done":
+            for text in notes(ev.get("summary") or {}):
+                self._line("! " + text, True)

@@ -1,5 +1,34 @@
 # Änderungen
 
+## 2.5.2 – 30.12.2026
+
+**Neu**
+- AppImage für 64-Bit-Linux: eine Datei, die ohne Installation startet.
+- Flashy sagt nach dem Schreiben, wenn der Stick auf alten BIOS-PCs oder mit UEFI nicht startet.
+
+**Sicherheit**
+- Windows: Der Name eines manipulierten Abbilds konnte beim Formatieren oder Einhängen Befehle mit Administratorrechten ausführen. Betroffen sind alle früheren Windows-Versionen, bitte aktualisieren.
+- Linux: Abbilder werden so eingehängt, dass andere Benutzer daraus keine Programme mit Sonderrechten starten können.
+
+**Vor dem Löschen geprüft**
+- Liegt das Abbild auf dem Stick, der beschrieben werden soll, bricht Flashy ab, statt es zu löschen.
+- Zu große, leere oder nicht lesbare Abbilder, fehlende Programme, zu wenig Platz für Persistenz und Dateien über 4 GB bei FAT32 fallen jetzt auf, bevor etwas gelöscht wird.
+- Ein Abbruch vor oder während der Passwortabfrage lässt den Stick unverändert.
+- Laufwerke über 2 TB brauchen GPT, Flashy sagt das jetzt vorher.
+
+**Behoben**
+- Linux: Auf langsamen PCs konnte das Fenster beim Start leer bleiben oder „Connection refused“ zeigen.
+- Persistenz funktionierte mit aktuellen Ubuntu-Abbildern nicht, weil der Startparameter fehlte.
+- Beginnt der neue Laufwerksname mit dem alten, wurde er in den Startdateien mehrfach eingesetzt.
+- Nicht lesbare Ordner und abgeschnittene Dateien im Abbild wurden übersprungen. Jetzt meldet Flashy das Abbild als beschädigt.
+- Zwei Dateien, deren Namen sich nur in Groß- und Kleinschreibung unterscheiden, führten zur falschen Meldung „Stick defekt“.
+- Beschädigte GZ-, BZ2- und ZST-Dateien, voller Speicher und zu große Dateien wurden als abgezogener Stick gemeldet.
+- Nach einem Abbruch blieben große Zwischendateien liegen.
+- Ein nicht lesbarer Bereich zählt beim Test auf defekte Blöcke als defekt und beendet den Test nicht mehr.
+- Lässt sich GRUB nicht einrichten, wird ein Windows-Stick trotzdem für UEFI fertig.
+- Terminal: Ein getrenntes SSH oder `kill` räumt jetzt sauber auf.
+- Eine beschädigte Einstellungsdatei verhinderte den Start.
+
 ## 2.5.1 – 29.12.2026
 
 **Behoben**

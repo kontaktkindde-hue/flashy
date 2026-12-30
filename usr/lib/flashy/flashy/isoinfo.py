@@ -598,6 +598,11 @@ def analyze(path: str) -> dict:
     }
 
     ext = os.path.splitext(path)[1].lower()
+    if not info["file_size"]:
+        info["kind"] = "disk"
+        info["problems"].append({"code": "damaged", "level": "error"})
+        _compat(info)
+        return info
     if ext == ".vhdx":
         info["kind"] = "disk"
         info["problems"].append({"code": "vhdx", "level": "error"})
@@ -933,4 +938,6 @@ def copy_extents(src, dst, extents, size, on_bytes, chunk=4 * 1024 * 1024):
         left -= ln
         if left <= 0:
             break
+    if left > 0:
+        raise EOFError("ISO unvollständig")
 

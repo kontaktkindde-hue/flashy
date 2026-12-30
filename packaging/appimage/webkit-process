@@ -1,0 +1,2 @@
+#!/bin/sh
+exec "$FLASHY_LD" --library-path "$FLASHY_LIBS" "$0.bin" "$@"

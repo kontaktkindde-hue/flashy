@@ -69,9 +69,9 @@ async function call(name, ...args) {
   catch (e) { log(`${name}: ${e}`); return null; }
 }
 
-function showDlg(id) {
+async function showDlg(id) {
   const d = $(id);
-  if (d.open) d.close();
+  if (d.open) await new Promise((res) => { d.addEventListener("close", res, { once: true }); d.close(); });
   d.returnValue = "";
   return new Promise((res) => { d.addEventListener("close", () => res(d.returnValue), { once: true }); d.showModal(); });
 }
@@ -197,6 +197,7 @@ function renderDevices() {
 }
 
 async function pickImage() {
+  if (S.busy) return;
   const res = await call("pick_image");
   if (!res) return;
   if (!res.ok) { message(t("error"), esc(res.msg), "error"); return; }
@@ -574,6 +575,9 @@ async function finish(ev) {
     $("stMain").textContent = { flash: t("done_flash"), format: t("done_format"), backup: t("done_backup"), repair: t("done_repair"), multi: $("runTitle").textContent }[S.lastAction];
     $("stSub").textContent = t("elapsed", { t: fmtTime(s.seconds) });
     log(`OK (${fmtTime(s.seconds)})`);
+    const notes = (s.warnings || []).filter((w) => ["wtg_no_uefi", "win7_efi_failed"].includes(w));
+    if (s.bios_boot === false) notes.push("bios");
+    if (notes.length) message(t("notes_title"), notes.map((n) => esc(t(`p_n_${n}_d`))).join("</p><p>"), "warn");
     if (s.usable) message(t("repair_title"), esc(t("repair_part", { n: fmtSize(s.usable) })));
   } else {
     app.classList.add("failed");
@@ -604,6 +608,7 @@ async function openHash() {
       $("hashList").innerHTML = Object.entries(r.result).map(([k, v]) => `<dt>${names[k] || k}</dt><dd data-h="${esc(v)}">${esc(v)}</dd>`).join("");
       compareHash();
     } else if (r.running) setTimeout(tick, 150);
+    else if (r.error) { $("hashMatch").textContent = r.error; $("hashMatch").className = "hint bad"; }
   };
   tick();
 }

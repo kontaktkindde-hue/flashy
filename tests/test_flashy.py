@@ -4,6 +4,8 @@
 """
 import bz2
 import errno
+import signal
+import time
 import gzip
 import hashlib
 import io
@@ -1039,9 +1041,10 @@ def wtg_job(tmp_path, progress, monkeypatch, **kw):
     ed = {"index": 1, "name": "Windows 11 Pro", "size": 1, "build": 26100, "arch": "x64", "lang": "de-DE"}
     monkeypatch.setattr(wtg, "BOOT_SIZE", 16 * MiB)
     monkeypatch.setattr(wtg, "RESERVE", 16 * MiB)
-    o = {"action": "flash", "device": dev, "image": "x.iso", "boot": "image", "write_mode": "wtg", "edition": 1, "scheme": "mbr",
+    (tmp_path / "x.iso").write_bytes(b"x")
+    o = {"action": "flash", "device": dev, "image": str(tmp_path / "x.iso"), "boot": "image", "write_mode": "wtg", "edition": 1, "scheme": "mbr",
          "target": "both", "label": "Windows", "win": {"local_user": "Test"}, "locale": {"locale": "de-DE"},
-         "image_info": {"editions": [ed], "install_wim": {"path": "/sources/install.wim", "size": 1}}, **kw}
+         "image_info": {"is_iso": True, "editions": [ed], "install_wim": {"path": "/sources/install.wim", "size": 1}}, **kw}
     return job.Job(o, progress, WtgPlatform(dev, tmp_path))
 
 
@@ -1060,7 +1063,7 @@ def test_wtg_job(tmp_path, small_windows, progress, monkeypatch, scheme):
     assert "<Name>Test</Name>" in (win / "Windows/Panther/unattend.xml").read_text()
     system = (win / "Windows/System32/config/SYSTEM").read_bytes()
     assert hive.find_value(lambda o, n: system[o:o + n], ["ControlSet001", "Services", "partmgr", "Parameters"], "SanPolicy")[3] == 4
-    assert (boot / "bootmgr").exists() == (boot / "Boot/BCD").exists() == s["bios_boot"] == bool(j.plat.bios) == (scheme == "mbr")
+    assert (boot / "bootmgr").exists() == (boot / "Boot/BCD").exists() == bool(s["bios_boot"]) == bool(j.plat.bios) == (scheme == "mbr")
     assert {"Windows wird entpackt", "Kopierte Dateien werden überprüft"} <= {e.get("step") for e in progress.events}
 
 
@@ -1148,3 +1151,285 @@ def test_partition_on_windows_waits_for_slow_volumes(monkeypatch, scheme):
     assert [c[1] for c in assigned] == ["select partition 1"] * 3 + ["select partition 2"]
     assert ("active" in assigned[0]) == (scheme == "mbr")
     assert any("delete partition override" in c for c in calls) == (scheme == "gpt")
+
+
+@pytest.mark.skipif(os.name == "nt" or not shutil.which("sha256sum"), reason="nur Linux")
+def test_appimage_root_step(tmp_path, monkeypatch):
+    """Root arbeitet nur mit einer eigenen, geprüften Kopie des Programms."""
+    import tarfile
+    from flashy import api
+    app = tmp_path / "app"
+    (app / "flashy").mkdir(parents=True)
+    (app / "flashy" / "run.py").write_text("import sys\nprint(__file__, sys.argv[1:])\nsys.exit(7)\n")
+    with tarfile.open(app / "worker.tar.gz", "w:gz") as t:
+        t.add(app / "flashy", "flashy")
+    monkeypatch.setattr(api, "APPDIR", str(app))
+    assert api.worker_command("job") == [str(app / "AppRun"), "--worker", "job"]
+    monkeypatch.setattr(api, "which", lambda name: sys.executable)
+    folder, cmd = api.Api._worker_launch()
+    assert cmd[0] == "pkexec" and str(app) not in " ".join(cmd)
+    r = subprocess.run([*cmd[1:], "job.json"], capture_output=True, text=True)
+    path, args = r.stdout.split(" ", 1)
+    assert r.returncode == 7 and "job.json" in args
+    assert path.startswith("/tmp/flashy-root.") and not os.path.exists(os.path.dirname(path))
+    with open(os.path.join(folder, "worker.tar.gz"), "ab") as f:
+        f.write(b"x")
+    r = subprocess.run([*cmd[1:], "job.json"], capture_output=True, text=True)
+    assert r.returncode == 1 and "verändert" in r.stderr and not r.stdout
+    monkeypatch.setattr(api, "which", lambda name: None)
+    with pytest.raises(JobError):
+        api.Api._worker_launch()
+    shutil.rmtree(folder)
+
+
+def test_window_server_is_ready_before_loading(monkeypatch):
+    """Die Seite darf erst geladen werden, wenn der Server antwortet, sonst bleibt das Fenster leer."""
+    import socket
+    import threading
+    import time
+    pytest.importorskip("bottle")
+    vendor = os.path.join(APP, "vendor")
+    monkeypatch.syspath_prepend(os.path.join(vendor, "py38" if sys.version_info < (3, 9) else "py39"))
+    monkeypatch.syspath_prepend(vendor)
+    http = pytest.importorskip("webview.http")
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    server = socket.socket()
+
+    def late():
+        time.sleep(0.4)
+        server.bind(("127.0.0.1", port))
+        server.listen()
+        time.sleep(1)
+
+    thread = threading.Thread(target=late, daemon=True)
+    thread.start()
+    start = time.monotonic()
+    assert http._wait_until_ready(port, thread) and time.monotonic() - start >= 0.3
+    thread.join()
+    server.close()
+    assert not http._wait_until_ready(port, thread)
+
+
+def spy(j):
+    """Merkt sich, ob der Auftrag das Laufwerk überhaupt angefasst hat."""
+    calls = []
+    for name in ("release_device", "wipe", "partition", "format"):
+        def wrap(*a, _name=name, _real=getattr(j.plat, name), **k):
+            calls.append(_name)
+            return _real(*a, **k)
+        setattr(j.plat, name, wrap)
+    return calls
+
+
+def refused(j, match):
+    calls = spy(j)
+    before = open(j.dev["path"], "rb").read()
+    with pytest.raises(JobError, match=match):
+        j.run()
+    assert not calls and open(j.dev["path"], "rb").read() == before
+
+
+def test_nothing_is_erased_when_the_job_cannot_work(tmp_path, iso, progress, monkeypatch):
+    def j(**kw):
+        return iso_job(tmp_path, iso, progress, **kw)[0]
+    here = j()
+    here.dev["mounts"] = [os.path.dirname(iso)]
+    refused(here, "liegt auf dem Stick")
+    refused(j(image=str(tmp_path / "weg.iso")), "nicht lesbar")
+    refused(j(image=blank(tmp_path / "leer.img", 0)), "leer")
+    refused(j(image=blank(tmp_path / "gross.img", 65 * MiB), write_mode="dd", image_info={"size_exact": True}), "größer als")
+    refused(j(persistence_mb=5000), "Persistenz")
+    refused(j(persistence_mb=-5), "Persistenz")
+    refused(j(image_info={**isoinfo.analyze(iso), "large_files": [{"path": "/gross.bin", "size": 5 * GiB}]}), "gross.bin")
+    refused(j(image_info={**isoinfo.analyze(iso), "is_iso": False}), "DD-Modus")
+    monkeypatch.setattr(platform_linux, "which", lambda n: "/x" if n == "sfdisk" else None)
+    refused(j(fs="ntfs"), "NTFS-Werkzeuge")
+    refused(j(fs="exfat"), "exFAT-Werkzeuge")
+
+
+def test_big_drives_need_gpt(tmp_path, iso, progress):
+    j, _ = iso_job(tmp_path, iso, progress, fs="ntfs")
+    j.dev["size"] = 3 * 1024 * GiB
+    with pytest.raises(JobError, match="GPT"):
+        j._precheck()
+
+
+def test_cancel_before_the_password_erases_nothing(tmp_path, iso, progress):
+    j, _ = iso_job(tmp_path, iso, progress)
+    calls = spy(j)
+    progress.cancel_check = lambda: True
+    with pytest.raises(Cancelled):
+        j.run()
+    assert not calls
+
+
+def test_cancel_while_the_image_is_checked(tmp_path, iso, monkeypatch):
+    path = blank(tmp_path / "stick", 64 * MiB)
+    dev = {"id": path, "path": path, "raw": path, "size": 64 * MiB, "name": "Test", "model": "", "serial": ""}
+    a = api.Api()
+    a._plat = FakePlatform(dev, tmp_path)
+    real = isoinfo.analyze
+    monkeypatch.setattr(api, "is_admin", lambda: False)
+    monkeypatch.setattr(api, "which", lambda n: "/usr/bin/" + n)
+    monkeypatch.setattr(api.isoinfo, "analyze", lambda p: (a.cancel(), real(p))[1])
+    popen = subprocess.Popen
+    monkeypatch.setattr(api.subprocess, "Popen",
+                        lambda c, *a, **k: pytest.fail("Schreibprozess gestartet") if "pkexec" in c else popen(c, *a, **k))
+    assert a.start({"action": "flash", "device": dev, "image": iso})["ok"]
+    assert a.poll()["events"][-1]["cancelled"] and not a._running
+
+
+def test_iso_with_colliding_and_odd_names(tmp_path, iso, progress):
+    j, mnt = iso_job(tmp_path, iso, progress)
+    src = tmp_path / "src"
+    (src / "DATEI_01.TXT").write_text("andere")
+    (src / "a:b?.txt").write_text("x")
+    os.mkfifo(src / "fifo")
+    j.plat.mount_iso = lambda *a: str(src)
+    s = j.run()
+    assert s["verified"] and s["files"] == 44
+    assert (mnt / "a_b_.txt").read_text() == "x" and not (mnt / "fifo").exists()
+
+
+def test_unreadable_folder_in_the_iso_is_an_error(tmp_path, iso, progress, monkeypatch):
+    j, _ = iso_job(tmp_path, iso, progress)
+    j.plat.mount_iso = lambda *a: str(tmp_path / "src")
+    real = os.scandir
+
+    def broken(p):
+        if str(p).endswith("casper"):
+            raise OSError(errno.EIO, "kaputt", str(p))
+        return real(p)
+    monkeypatch.setattr(job.os, "scandir", broken)
+    with pytest.raises(JobError, match="Abbild ist an einer Stelle"):
+        j.run()
+
+
+def test_truncated_file_in_the_iso_is_an_error():
+    with pytest.raises(EOFError):
+        isoinfo.copy_extents(io.BytesIO(b"x" * 100), io.BytesIO(), [(0, 50)], 80, lambda n: None)
+
+
+def test_big_temporary_file_is_removed(tmp_path, iso, progress):
+    j, _ = iso_job(tmp_path, iso, progress)
+    folder = tmp_path / "zwischen"
+    folder.mkdir()
+    j._tmp_wim = str(folder / "install.wim")
+    progress.cancel_check = lambda: progress.step == "Dateien werden kopiert"
+    with pytest.raises(Cancelled):
+        j.run()
+    assert not folder.exists()
+
+
+@pytest.mark.parametrize("error,text", [
+    (gzip.BadGzipFile("x"), "beschädigt"), (OSError("Invalid data stream"), "beschädigt"),
+    (OSError(errno.ENOSPC, "x"), "Platz"), (OSError(errno.EFBIG, "x"), "4 GB"), (OSError(errno.EIO, "x"), "antwortet nicht")])
+def test_errors_name_the_real_cause(monkeypatch, error, text):
+    def fail(self):
+        raise error
+    monkeypatch.setattr(job.Job, "run", fail)
+    out = []
+    assert job.run_job({"lang": "de", "device": {}}, out.append, lambda: False) == 1
+    assert text in out[-1]["msg"]
+
+
+def test_empty_image_is_refused(tmp_path):
+    for name in ("a.img", "a.iso", "a.vhd"):
+        assert not isoinfo.analyze(blank(tmp_path / name, 0))["compat"]["ok"]
+
+
+def test_labels_are_replaced_once(tmp_path):
+    cfg = tmp_path / "grub.cfg"
+    cfg.write_bytes(b"root=live:CDLABEL=ARCH rd\r\nsearch -l 'ARCH'\nLABEL=ARCHLINUX\n")
+    bootcfg.patch_labels(str(tmp_path), "ARCH", "ARCHSTICK", lambda *_: None)
+    assert cfg.read_bytes() == b"root=live:CDLABEL=ARCHSTICK rd\r\nsearch -l 'ARCHSTICK'\nLABEL=ARCHLINUX\n"
+
+
+def test_persistence_on_current_ubuntu(tmp_path):
+    cfg = tmp_path / "grub.cfg"
+    cfg.write_text("\tlinux\t/casper/vmlinuz  --- quiet splash\n\tinitrd\t/casper/initrd\n")
+    (tmp_path / "txt.cfg").write_text("  kernel /casper/vmlinuz\n  append  initrd=/casper/initrd ---\n")
+    for _ in range(2):
+        bootcfg.add_persistence(str(tmp_path), "casper", lambda *_: None)
+    assert cfg.read_text() == "\tlinux\t/casper/vmlinuz persistent  --- quiet splash\n\tinitrd\t/casper/initrd\n"
+    assert (tmp_path / "txt.cfg").read_text() == "  kernel /casper/vmlinuz\n  append persistent  initrd=/casper/initrd ---\n"
+
+
+def test_image_name_cannot_run_powershell():
+    from flashy.util import ps_quote
+    for q in "'\u2018\u2019\u201a\u201b":
+        assert ps_quote(f"a{q};calc;{q}") == f"'a{q}{q};calc;{q}{q}'"
+    text = open(os.path.join(APP, "flashy", "platform_windows.py"), encoding="utf-8").read()
+    assert "'{" not in text and "replace(\"'\"" not in text
+
+
+def test_backup_through_a_link_to_the_drive(tmp_path):
+    (tmp_path / "stick").mkdir()
+    (tmp_path / "link").symlink_to(tmp_path / "stick")
+    dev = {"path": "/dev/gibtsnicht", "mounts": [str(tmp_path / "stick")]}
+    assert "nicht auf dem Stick" in api._check_backup_path(str(tmp_path / "link/a.img"), dev)
+    assert api._check_backup_path(str(tmp_path / "a.img"), dev) is None
+
+
+def test_broken_settings_do_not_stop_the_start(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    (tmp_path / "Flashy").mkdir()
+    f = tmp_path / "Flashy/settings.json"
+    for text in ("[]", "5", "{", '{"lang": [], "terms": "x", "verify": false}'):
+        f.write_text(text)
+        api.Api()
+    assert api._load_settings() == {"verify": False}
+
+
+def test_worker_output_that_is_no_event_does_not_stop_the_window(tmp_path):
+    a = api.Api()
+    a._running = True
+    a._proc = subprocess.Popen(["sh", "-c", "echo 5; echo '[]'; echo text; exit 3"], stdout=subprocess.PIPE, text=True)
+    a._read_worker(str(tmp_path / "weg"))
+    assert [e["type"] for e in a.poll()["events"]] == ["log", "log", "log", "done"] and not a._running
+
+
+def test_checksum_can_be_repeated_after_an_error(tmp_path):
+    a = api.Api()
+    good = tmp_path / "a"
+    good.write_bytes(b"abc")
+    for path in (tmp_path / "weg", good):
+        assert a.start_checksum(str(path))
+        for _ in range(100):
+            if not a.poll_checksum()["running"]:
+                break
+            time.sleep(0.02)
+    assert a.poll_checksum()["result"]["md5"] == hashlib.md5(b"abc").hexdigest()
+
+
+def test_bad_sector_is_counted_not_fatal(tmp_path, progress, monkeypatch):
+    path = blank(tmp_path / "stick", 16 * MiB)
+    real, calls = rawio.DirectIO.read, []
+
+    def read(self, n):
+        calls.append(n)
+        if len(calls) == 2:
+            raise OSError(errno.EIO, "x")
+        return real(self, n)
+    monkeypatch.setattr(rawio.DirectIO, "read", read)
+    assert rawio.bad_blocks(path, 16 * MiB, 1, progress) == [4 * MiB]
+
+
+def test_terminal_stops_cleanly_when_ssh_ends():
+    old = {s: signal.getsignal(s) for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
+    try:
+        stop = cli._stop_on_signal()
+        os.kill(os.getpid(), signal.SIGHUP)
+        time.sleep(0.01)
+        assert stop
+    finally:
+        for s, h in old.items():
+            signal.signal(s, h)
+
+
+def test_limits_after_success_are_reported():
+    assert cli.notes({"bios_boot": None}) == [] and cli.notes({"bios_boot": True}) == []
+    texts = cli.notes({"bios_boot": False, "warnings": ["ntfs_uefi", "win7_efi_failed", "wtg_no_uefi"]})
+    assert len(texts) == 3 and all(texts)
